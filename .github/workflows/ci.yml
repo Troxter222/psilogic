@@ -10,7 +10,7 @@ on:
 jobs:
   test:
     name: Py${{ matrix.python-version }} / torch ${{ matrix.torch }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -28,6 +28,8 @@ jobs:
           # Older Python still listed in package classifiers, pinned torch.
           - python-version: "3.9"
             torch: "2.2.2"
+            # setup-python has no Python 3.9 build for Ubuntu 26.04.
+            os: ubuntu-24.04
 
     steps:
       - uses: actions/checkout@v7
