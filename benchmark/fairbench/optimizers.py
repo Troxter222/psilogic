@@ -171,11 +171,14 @@ def build_optimizer(
     weight_decay: float = 0.0,
     use_foreach: bool = True,
     psilogic_kwargs: Optional[dict[str, Any]] = None,
+    strict: bool = False,
+    constant_trust: float = 0.99,
+    detector_warmup: int = 500,
 ) -> Optimizer:
     """Construct an optimizer by canonical name.
 
     Args:
-        name: One of ``{"adam", "adamw", "lion", "psilogic"}`` (case-insensitive).
+        name: Canonical optimizer or ``psilogic_*`` research control (case-insensitive).
         params: Parameters or parameter groups to optimize.
         lr: Learning rate (the only axis tuned by the Fair-Play sweep).
         weight_decay: Weight decay. Coupled (L2) for Adam, decoupled otherwise.
@@ -190,6 +193,22 @@ def build_optimizer(
     key = name.lower()
     params = list(params)
 
+    if key.startswith("psilogic_") or (strict and key == "psilogic"):
+        from .research_optimizers import ResearchPsiLogic, research_kwargs
+
+        variant = "full" if key == "psilogic" else key[len("psilogic_") :]
+        return ResearchPsiLogic(
+            params,
+            variant=variant,
+            constant_trust=constant_trust,
+            lr=lr,
+            weight_decay=weight_decay,
+            **research_kwargs(detector_warmup),
+        )
+
+    if strict:
+        use_foreach = False
+
     if key == "adam":
         return torch.optim.Adam(
             params,
@@ -197,7 +216,7 @@ def build_optimizer(
             betas=DEFAULT_BETAS_ADAM,
             eps=DEFAULT_EPS,
             weight_decay=weight_decay,  # classic coupled L2 -- Adam's canonical form
-            foreach=use_foreach or None,
+            foreach=False if strict else use_foreach or None,
         )
 
     if key == "adamw":
@@ -207,11 +226,11 @@ def build_optimizer(
             betas=DEFAULT_BETAS_ADAM,
             eps=DEFAULT_EPS,
             weight_decay=weight_decay,  # decoupled -- AdamW's canonical form
-            foreach=use_foreach or None,
+            foreach=False if strict else use_foreach or None,
         )
 
     if key == "lion":
-        external = _import_external_lion()
+        external = None if strict else _import_external_lion()
         if external is not None:
             try:
                 return external(

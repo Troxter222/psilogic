@@ -8,12 +8,20 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 # Canonical names. Using constants avoids silent typos across the codebase.
 
 OPTIMIZERS: tuple[str, ...] = ("adam", "adamw", "lion", "psilogic")
+RESEARCH_OPTIMIZERS: tuple[str, ...] = (
+    "psilogic_none",
+    "psilogic_constant",
+    "psilogic_delayed",
+    "psilogic_norm_only",
+    "psilogic_disagree_only",
+)
 ARENAS: tuple[str, ...] = ("nlp", "vit", "resnet", "diffusion")
 
 #: The optimizer treated as the "method under test" for significance testing.
@@ -38,9 +46,13 @@ class SweepConfig:
     max_epochs: int = 5
     #: If True, an explicit grid overrides the (lr_min, lr_max, num_lrs) range.
     explicit_grid: Optional[list[float]] = None
+    seeds: list[int] = field(default_factory=lambda: [3, 4])
+    optimizer_grids: dict[str, list[float]] = field(default_factory=dict)
 
-    def grid(self) -> list[float]:
+    def grid(self, optimizer: Optional[str] = None) -> list[float]:
         """Return the concrete list of learning rates to evaluate."""
+        if optimizer in self.optimizer_grids:
+            return sorted(set(self.optimizer_grids[optimizer]))
         if self.explicit_grid:
             return sorted(set(self.explicit_grid))
         # Geometric (log-uniform) spacing -- the standard choice for LR search.
@@ -111,7 +123,7 @@ class LoggingConfig:
     wandb: bool = False
     wandb_project: str = "fairbench-optimizers"
     wandb_entity: Optional[str] = None
-    #: Make learning-curve plots (PNG) with ±std shaded confidence bands.
+    #: Make learning-curve plots (PNG) with ±std seed-spread bands.
     plots: bool = True
     #: Log scalars at most every ``log_every`` steps to keep overhead low.
     log_every: int = 10
@@ -136,6 +148,61 @@ class BenchmarkConfig:
     #: Never download; require pre-staged datasets under ``data_root``.
     offline: bool = False
     seed_base: int = 1234
+    strict: bool = False
+    #: Strict research runs use the same unmodified scalar arithmetic for controls.
+    weight_decay: float = 0.0
+    constant_trust: float = 0.99
+    detector_warmup: int = 500
+    #: A tuning-derived threshold; None means no time-to-target analysis.
+    target: Optional[float] = None
+    #: Pilots inspect tuning metrics only; confirmation explicitly unlocks test.
+    evaluate_test: bool = False
+
+    @property
+    def seeds(self) -> list[int]:
+        return self.train.seeds
+
+    @seeds.setter
+    def seeds(self, seeds: list[int]) -> None:
+        self.train.seeds = list(seeds)
+
+    def validate(self) -> None:
+        if not self.arenas or not self.optimizers:
+            raise ValueError("At least one arena and optimizer are required.")
+        if len(set(self.seeds)) != len(self.seeds) or not self.seeds:
+            raise ValueError("Evaluation seeds must be nonempty and unique.")
+        if self.train.max_steps <= 0 or self.train.max_epochs <= 0:
+            raise ValueError("Training budgets must be positive.")
+        if self.logging.log_every <= 0:
+            raise ValueError("log_every must be positive.")
+        if set(self.arenas) - set(ARENAS) or set(self.optimizers) - set(
+            OPTIMIZERS + RESEARCH_OPTIMIZERS
+        ):
+            raise ValueError("Unknown arena or optimizer.")
+        if self.target is not None and not math.isfinite(self.target):
+            raise ValueError("target must be finite.")
+        if any(not math.isfinite(lr) or lr <= 0 for lr in self.sweep.grid()):
+            raise ValueError("Learning rates must be finite and positive.")
+        for grid in self.sweep.optimizer_grids.values():
+            if not grid or any(not math.isfinite(lr) or lr <= 0 for lr in grid):
+                raise ValueError("Per-optimizer grids must contain finite positive LRs.")
+        if self.strict:
+            if set(self.arenas) - {"nlp", "vit"}:
+                raise ValueError("Strict mode currently supports nlp and vit only.")
+            if not self.sweep.seeds or len(set(self.sweep.seeds)) != len(self.sweep.seeds):
+                raise ValueError("Tuning seeds must be nonempty and unique.")
+            if set(self.sweep.seeds) & set(self.seeds):
+                raise ValueError("Tuning and evaluation seeds must be disjoint.")
+            if self.hardware.compile_model:
+                raise ValueError("Strict mode requires an uncompiled model.")
+            if (
+                not math.isfinite(self.weight_decay)
+                or self.weight_decay < 0
+                or not 0 < self.constant_trust <= 1
+            ):
+                raise ValueError("Require weight_decay >= 0 and 0 < constant_trust <= 1.")
+            if self.detector_warmup < 0:
+                raise ValueError("Strict mode requires an explicit detector_warmup >= 0.")
 
     def arena_config(self, arena: str) -> ArenaConfig:
         """Return (creating if needed) the :class:`ArenaConfig` for ``arena``."""
@@ -156,8 +223,12 @@ class BenchmarkConfig:
     def from_dict(cls, data: dict[str, Any]) -> BenchmarkConfig:
         """Rebuild a config from a (possibly partial) dictionary."""
         data = dict(data)
+        data.pop("runtime_hardware", None)
+        legacy_seeds = data.pop("seeds", None)
         sweep = SweepConfig(**data.pop("sweep", {}) or {})
         train = TrainConfig(**data.pop("train", {}) or {})
+        if legacy_seeds is not None:
+            train.seeds = list(legacy_seeds)
         hardware = HardwareConfig(**data.pop("hardware", {}) or {})
         logging_cfg = LoggingConfig(**data.pop("logging", {}) or {})
         arena_cfgs_raw = data.pop("arena_configs", {}) or {}

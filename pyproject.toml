@@ -35,6 +35,7 @@ dev = [
     "ruff>=0.4",
     "mypy>=1.0",
     "torchvision>=0.10",
+    "scipy>=1.10",
 ]
 integrations = [
     "transformers>=4.30",
@@ -54,6 +55,7 @@ benchmark = [
     "torchvision>=0.10",
     "transformers>=4.30",
     "datasets>=2.0",
+    "scipy>=1.10",
 ]
 cuda = [
     "triton>=2.1; platform_system != 'Darwin'",
@@ -62,6 +64,7 @@ deepspeed = [
     "deepspeed>=0.14",
 ]
 all = [
+    "scipy>=1.10",
     "pytest>=7.0",
     "ruff>=0.4",
     "mypy>=1.0",

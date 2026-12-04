@@ -170,12 +170,53 @@ class ViTArena(Arena):
         if self.synthetic:
             train_ds: Dataset = _SyntheticImages(512, self.img_size, self._num_classes, seed=0)
             val_ds: Dataset = _SyntheticImages(128, self.img_size, self._num_classes, seed=1)
+            if self.strict:
+                self.test_dataset = _SyntheticImages(128, self.img_size, self._num_classes, seed=2)
+                self.data_manifest = {
+                    "source": "synthetic smoke test",
+                    "not_research_evidence": True,
+                }
         else:
             from torchvision.datasets import CIFAR100
 
             train_t, eval_t = self._transforms()
             train_ds = CIFAR100(root=self.data_root, train=True, transform=train_t)
-            val_ds = CIFAR100(root=self.data_root, train=False, transform=eval_t)
+            if self.strict:
+                import hashlib
+
+                import numpy as np
+                from torch.utils.data import Subset
+
+                from ..strict_data import stratified_split
+
+                if self.train_subset:
+                    raise ValueError("Strict CIFAR protocol requires the full train split.")
+                split_seed = int(self.extra.get("split_seed", 1729))
+                train_indices, val_indices = stratified_split(train_ds.targets, split_seed)
+                eval_source = CIFAR100(root=self.data_root, train=True, transform=eval_t)
+                self.test_dataset = CIFAR100(root=self.data_root, train=False, transform=eval_t)
+                self.data_manifest = {
+                    "source": "torchvision CIFAR100 official splits",
+                    "split_seed": split_seed,
+                    "train_indices": train_indices,
+                    "tuning_indices": val_indices,
+                    "train_pixels_sha256": hashlib.sha256(train_ds.data.tobytes()).hexdigest(),
+                    "test_pixels_sha256": hashlib.sha256(
+                        self.test_dataset.data.tobytes()
+                    ).hexdigest(),
+                    "train_labels_sha256": hashlib.sha256(
+                        np.asarray(train_ds.targets, dtype=np.int64).tobytes()
+                    ).hexdigest(),
+                    "test_labels_sha256": hashlib.sha256(
+                        np.asarray(self.test_dataset.targets, dtype=np.int64).tobytes()
+                    ).hexdigest(),
+                    "train_transforms": repr(train_t),
+                    "eval_transforms": repr(eval_t),
+                }
+                val_ds = Subset(eval_source, val_indices)
+                train_ds = Subset(train_ds, train_indices)
+            else:
+                val_ds = CIFAR100(root=self.data_root, train=False, transform=eval_t)
             if self.train_subset > 0:
                 from torch.utils.data import Subset
 
@@ -199,6 +240,20 @@ class ViTArena(Arena):
         return train_loader, val_loader
 
     def build_model(self) -> nn.Module:
+        if self.strict:
+            architecture = self.extra.get("architecture", "timm:vit_tiny_patch16_224")
+            if architecture == "smoke:tiny_vit" and self.synthetic:
+                return _TinyViT(self._num_classes, self.img_size, dim=32, depth=1, heads=2)
+            if architecture != "timm:vit_tiny_patch16_224":
+                raise ValueError(f"Unsupported strict architecture: {architecture}")
+            import timm
+
+            return timm.create_model(
+                "vit_tiny_patch16_224",
+                pretrained=False,
+                num_classes=self._num_classes,
+                img_size=self.img_size,
+            )
         model = _build_timm_vit(self._num_classes, self.img_size)
         if model is None:
             model = _build_torchvision_vit(self._num_classes, self.img_size)

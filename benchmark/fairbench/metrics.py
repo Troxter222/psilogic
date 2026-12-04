@@ -24,7 +24,7 @@ import torch
 
 def cuda_sync(device: Optional[torch.device] = None) -> None:
     """Synchronize CUDA so host-side timers measure real GPU work."""
-    if torch.cuda.is_available():
+    if (device is None or device.type == "cuda") and torch.cuda.is_available():
         torch.cuda.synchronize(device)
 
 
@@ -57,13 +57,13 @@ class StepTimer:
 
 def reset_peak_vram(device: Optional[torch.device] = None) -> None:
     """Reset the CUDA peak-memory counter before a measured region."""
-    if torch.cuda.is_available():
+    if (device is None or device.type == "cuda") and torch.cuda.is_available():
         torch.cuda.reset_peak_memory_stats(device)
 
 
 def peak_vram_mb(device: Optional[torch.device] = None) -> float:
     """Peak allocated CUDA memory in MiB since the last reset (0 on CPU)."""
-    if torch.cuda.is_available():
+    if (device is None or device.type == "cuda") and torch.cuda.is_available():
         return torch.cuda.max_memory_allocated(device) / (1024**2)
     return 0.0
 

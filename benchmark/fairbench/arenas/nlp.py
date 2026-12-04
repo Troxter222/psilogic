@@ -28,6 +28,7 @@ from ..datasets import (
 )
 from ..logging_utils import LOGGER
 from ..models import GPT, GPTConfig
+from ..strict_data import ByteWindows, prepare_story_splits
 from .base import Arena
 
 try:
@@ -134,7 +135,12 @@ class NLPArena(Arena):
             return _synthetic_corpus(self.train_chars), _synthetic_corpus(self.val_chars, seed=1)
 
     def _prepare(self) -> None:
-        if tinystories_ready(self.data_root):
+        if self.strict and not self.synthetic:
+            arrays, self.data_manifest = prepare_story_splits(self.extra, self.data_root)
+            self._train_ids, self._val_ids = arrays["train"], arrays["tuning"]
+            self.test_dataset = ByteWindows(arrays["test"], self.block_size)
+            return
+        if not self.synthetic and tinystories_ready(self.data_root):
             train_ids, val_ids = load_tinystories_cache(self.data_root)
             self._train_ids = train_ids
             self._val_ids = val_ids
@@ -163,12 +169,25 @@ class NLPArena(Arena):
     def build_dataloaders(self) -> tuple[DataLoader, DataLoader]:
         self.prepare()
         assert self._train_ids is not None and self._val_ids is not None
-        train_ds = _BlockDataset(
+        window_type = ByteWindows if self.strict else _BlockDataset
+        train_ds = window_type(
             self._train_ids, self.block_size, self.steps_per_epoch * self.batch_size
         )
-        val_ds = _BlockDataset(
-            self._val_ids, self.block_size, max(self.steps_per_epoch // 5, 1) * self.batch_size
-        )
+        if self.strict:
+            val_ds = ByteWindows(self._val_ids, self.block_size)
+            if self.synthetic:
+                test_ids = np.frombuffer(
+                    _synthetic_corpus(self.val_chars, seed=2).encode(), dtype=np.uint8
+                )
+                self.test_dataset = ByteWindows(test_ids, self.block_size)
+                self.data_manifest = {
+                    "source": "synthetic smoke test",
+                    "not_research_evidence": True,
+                }
+        else:
+            val_ds = _BlockDataset(
+                self._val_ids, self.block_size, max(self.steps_per_epoch // 5, 1) * self.batch_size
+            )
         train_loader = DataLoader(
             train_ds,
             batch_size=self.batch_size,
@@ -183,7 +202,7 @@ class NLPArena(Arena):
             shuffle=False,
             num_workers=self.num_workers,
             pin_memory=self.pin_memory,
-            drop_last=True,
+            drop_last=False,
         )
         return train_loader, val_loader
 
@@ -194,6 +213,7 @@ class NLPArena(Arena):
             n_layer=self.n_layer,
             n_head=self.n_head,
             n_embd=self.n_embd,
+            dropout=float(self.extra.get("dropout", 0.0)),
         )
         return GPT(cfg)
 
@@ -221,7 +241,9 @@ class NLPArena(Arena):
         model.train()
         avg = total_loss / max(n, 1)
         ppl = float(np.exp(min(avg, 20.0)))  # clamp to avoid overflow on diverged runs
-        return {"val_loss": avg, "perplexity": ppl}
+        if n == 0:
+            raise ValueError("Empty evaluation loader.")
+        return {"val_loss": avg, "perplexity": ppl, "bits_per_byte": avg / np.log(2.0)}
 
     def psilogic_kwargs(self) -> dict[str, Any]:
         # Source of truth: psilogic.presets.gpt_scratch_defaults (no AGC / no GC).

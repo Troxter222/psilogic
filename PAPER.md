@@ -441,3 +441,15 @@ Accuracy is a fraction; tests use seed values before rounding.
 | DIFFUSION / 1 | 0.01982 | 0.01982 | 0.02153 | 0.01967 |
 | DIFFUSION / 2 | 0.01993 | 0.01993 | 0.02202 | 0.02057 |
 <!-- END GENERATED: reference_seeds -->
+
+## Software follow-up (6 November 2026; no new real-data evidence)
+
+An opt-in strict NLP/ViT harness and isolated scalar trust controls are now
+available; see [the protocol](benchmark/STRICT_PROTOCOL.md). They separate
+tuning/test, record resolved configurations and sources, and support
+same-arithmetic cancellation=0, constant, delayed and component-only controls.
+The CPU mechanism pilot evaluates the production detector on explicitly
+synthetic objectives. These additions do not change any historical table,
+validate historical run provenance, or establish a new real-data advantage.
+A separate [agent task](research/prompts/GPT6_ASTRA_THEORY.md) defines future
+detector-theory work; no new theorem is asserted here.

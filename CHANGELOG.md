@@ -8,6 +8,12 @@ the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Opt-in strict NLP/ViT research protocol with separate tuning/test data,
+  whole-story byte-corpus splits, fixed architectures, source snapshots and
+  resolved per-run metadata. Real-data pilots have not yet been executed.
+- Scalar research controls for zero, constant and delayed trust, component
+  ablations, a production-detector CPU pilot, and a separate GPT-6 Astra
+  theoretical-research agent prompt.
 - Convergence manuscript, explicit assumptions, counterexamples, implementation
   traces, and recorded numerical and Lean checks.
 - September H100 result snapshot and scripts for regenerating the empirical
@@ -15,6 +21,11 @@ the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Prioritized mechanism checks before large-model scaling; synchronized the
+  README's historical significance interpretation with the audited paper.
+- CLI options now override loaded JSON only when explicitly supplied;
+  training seeds serialize through TrainConfig. CPU profiling avoids CUDA
+  calls even when a GPU is installed, and inactive detector probes stay zero.
 - Clarified optimizer comments and API documentation without changing update
   equations, defaults, or executable code.
 - Prepared research Markdown for GitHub and documented the scope of AI-assisted

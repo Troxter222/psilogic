@@ -1,0 +1,81 @@
+{
+  "strict": true,
+  "arenas": [
+    "vit"
+  ],
+  "optimizers": [
+    "adamw",
+    "psilogic_none",
+    "psilogic_constant",
+    "psilogic",
+    "psilogic_delayed",
+    "lion"
+  ],
+  "synthetic": false,
+  "offline": true,
+  "weight_decay": 0.0,
+  "constant_trust": 0.99,
+  "detector_warmup": 500,
+  "sweep": {
+    "seeds": [
+      3,
+      4
+    ],
+    "explicit_grid": [
+      0.0001,
+      0.0003,
+      0.001,
+      0.003,
+      0.01
+    ],
+    "max_steps": 20000,
+    "max_epochs": 30,
+    "optimizer_grids": {
+      "lion": [
+        1e-05,
+        3e-05,
+        0.0001,
+        0.0003,
+        0.001
+      ]
+    }
+  },
+  "train": {
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "max_steps": 20000,
+    "max_epochs": 30,
+    "eval_every": 351,
+    "warmup_steps": 1755,
+    "grad_clip": 1.0
+  },
+  "hardware": {
+    "device": "cuda",
+    "amp": true,
+    "amp_dtype": "bfloat16",
+    "num_workers": 4,
+    "use_foreach": false
+  },
+  "logging": {
+    "output_dir": "results/strict_vit_pilot",
+    "tensorboard": false,
+    "plots": true,
+    "log_every": 10
+  },
+  "arena_configs": {
+    "vit": {
+      "name": "vit",
+      "batch_size": 128,
+      "data_root": "benchmark/data",
+      "extra": {
+        "architecture": "timm:vit_tiny_patch16_224",
+        "img_size": 224,
+        "split_seed": 1729
+      }
+    }
+  },
+  "evaluate_test": false
+}

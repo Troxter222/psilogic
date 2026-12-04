@@ -51,6 +51,9 @@ class Arena(abc.ABC):
         self.synthetic = synthetic
         self.offline = offline
         self.extra = dict(extra or {})
+        self.strict = bool(self.extra.get("strict", False))
+        self.data_manifest: dict[str, Any] = {}
+        self.test_dataset = None
         self._prepared = False
 
     # ----------------------------- data --------------------------------- #

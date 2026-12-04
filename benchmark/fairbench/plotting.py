@@ -1,4 +1,4 @@
-"""Learning-curve plotting with mean +/- std confidence bands.
+"""Learning-curve plotting with mean +/- std seed-spread bands.
 
 Consumes the long-format step CSV produced by the benchmark and renders one
 figure per (arena, metric): each optimizer is a line (mean over seeds) with a

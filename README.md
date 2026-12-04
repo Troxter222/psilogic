@@ -71,12 +71,17 @@ For task defaults use `PsiLogicNLP` / `PsiLogicGPT` / `PsiLogicViT` /
 Tested with: AMP / bf16, DDP, grad accumulation, `torch.compile`, foreach +
 fused CUDA. FSDP / DeepSpeed are experimental.
 
-**Saved results:** from-scratch LM and ResNet have similar quality to AdamW
-and outperform Adam in the reported runs.
-**Where it doesn't:** the June ViT win did not hold on the Sep 2026 H100 re-run
-(Lion ahead). Diffusion was a tie in the paper run; that arena did not finish
-in the fused re-run. With `psilogic[cuda]` on H100, FairBench wall time is
-1.02–1.10× AdamW. For a plain AdamW twin, just use AdamW.
+**Evidence:** the audited saved runs do not establish a general quality
+advantage over AdamW. In the later snapshot NLP/ResNet differences are
+inconclusive and ViT is worse. Full-run H100 wall-time ratios are 1.02–1.10×;
+a separate optimizer-only microbenchmark is 2.27×. See [PAPER.md](PAPER.md)
+for paired tests, multiple-comparison correction and provenance limits.
+
+**Next milestone:** verify the detector against tuned AdamW, same-arithmetic
+cancellation=0, and constant/delayed trust. The opt-in
+[strict research protocol](benchmark/STRICT_PROTOCOL.md) implements separate
+tuning/test splits, fixed models, full-corpus NLP sampling and resolved run
+records. It supports NLP/ViT; its research variants use scalar kernels.
 
 ## How it works
 
@@ -150,8 +155,9 @@ any configured weight decay. Full writeup:
 
 ## Benchmarks
 
-Two H100 snapshots. The June table is what the paper cites. The September
-table is the fused re-run (`psilogic[cuda]`, Triton on).
+Two saved H100 snapshots. The June table is the reference; September is a
+partial run labeled as a fusion evaluation. Different software, selected LRs
+and missing per-run backend traces prevent isolating the effect of fusion.
 
 Paper CSVs (Jun 2026, pre-fusion):
 [`aggregate.csv`](benchmark/results/full/aggregate.csv),
@@ -163,39 +169,44 @@ Fused re-run (24 Sep 2026):
 [`PROOF.md`](benchmark/results/fused_h100/PROOF.md).
 Pre-FairBench archive: [`OLD_RESULTS.md`](OLD_RESULTS.md).
 
-Shared protocol: stage-1 LR sweep (500 steps, 7 LRs), stage-2 2000 steps,
-3 seeds, identical init per seed, bf16 AMP, `grad_clip=1.0`, Welch *t*-test.
+Historical shared protocol: stage-1 LR sweep (500 steps, 7 LRs), stage-2 2000 steps,
+3 seeds, intended identical init per seed, bf16 AMP, `grad_clip=1.0`. Saved
+analyzers used Welch tests; PAPER.md supersedes them with paired/Holm audits.
 June stack: PyTorch 2.4.1+cu124. September stack: PyTorch 2.8.0+cu128, CUDA 12.8.
 
 ### Quality — paper reference (Jun 2026, pre-fusion)
 
 | Arena | Task | Metric | Adam | AdamW | Lion | ΨLogic | vs best baseline |
 |:------|:-----|:-------|:----:|:-----:|:----:|:------:|:----------------:|
-| NLP | GPT / TinyStories | PPL ↓ | 13.66 ± 0.22 | 8.17 ± 0.08 | 21.04 ± 1.41 | **7.79 ± 0.18\*** | −4.7% vs AdamW |
-| NLP | GPT / TinyStories | Val loss ↓ | 2.614 ± 0.016 | 2.101 ± 0.010 | 3.045 ± 0.068 | **2.053 ± 0.023** | −2.3% vs AdamW (*p*=0.054) |
-| ViT | ViT-Tiny / CIFAR-100 | Acc ↑ | 0.079 ± 0.003 | 0.223 ± 0.002 | 0.213 ± 0.002 | **0.244 ± 0.006\*\*\*** | +9.4% vs AdamW |
-| ResNet | ResNet-18 / Tiny ImageNet | Acc ↑ | 0.172 ± 0.004 | 0.219 ± 0.005 | 0.205 ± 0.007 | **0.222 ± 0.001\*\*** | +1.4% vs AdamW (*p*=0.44) |
-| Diffusion | DDPM / CelebA 64×64 | MSE ↓ | **0.01987 ± 0.00006** | **0.01987 ± 0.00006** | 0.02175 ± 0.00025 | 0.02009 ± 0.00045 | +1.1% vs AdamW (*p*=0.49) |
+| NLP | GPT / TinyStories | PPL ↓ | 13.66 ± 0.22 | 8.17 ± 0.08 | 21.04 ± 1.41 | **7.79 ± 0.18** | −4.7% vs AdamW |
+| NLP | GPT / TinyStories | Val loss ↓ | 2.614 ± 0.016 | 2.101 ± 0.010 | 3.045 ± 0.068 | **2.053 ± 0.023** | −2.3% vs AdamW |
+| ViT | ViT-Tiny / CIFAR-100 | Acc ↑ | 0.079 ± 0.003 | 0.223 ± 0.002 | 0.213 ± 0.002 | **0.244 ± 0.006** | +9.4% vs AdamW |
+| ResNet | ResNet-18 / Tiny ImageNet | Acc ↑ | 0.172 ± 0.004 | 0.219 ± 0.005 | 0.205 ± 0.007 | **0.222 ± 0.001** | +1.4% vs AdamW |
+| Diffusion | DDPM / CelebA 64×64 | MSE ↓ | **0.01987 ± 0.00006** | **0.01987 ± 0.00006** | 0.02175 ± 0.00025 | 0.02009 ± 0.00045 | +1.1% vs AdamW |
 
-\*NLP PPL vs AdamW: *p* = 0.049. \*\*ResNet vs Adam: *p* = 0.001; vs AdamW: *p* = 0.44. \*\*\*ViT vs all baselines: *p* < 0.02.
+These are descriptive historical means. The current paper audit uses paired
+primary-outcome tests with Holm correction across comparisons. None of the
+four reference comparisons against AdamW meets the adjusted 0.05 threshold;
+the earlier unadjusted significance stars are superseded. Bold marks the
+best observed mean, not statistical significance. [Audit details](PAPER.md).
 
 ### Quality — fused re-run (24 Sep 2026, H100)
 
-Same FairBench recipe, fusion on. LR sweep winners moved (ViT AdamW/ΨLogic
+Saved FairBench fusion-evaluation snapshot; exact backend traces are absent. LR sweep winners moved (ViT AdamW/ΨLogic
 landed at 3.2e-5, Lion at 1e-5; June had 3.2e-4 / 1e-4). ViT peak VRAM is
 ~5.5 GB here vs ~1.2 GB in June, so this is not a bit-exact replay of the
 paper table.
 
 | Arena | Metric | AdamW | Lion | ΨLogic | vs AdamW |
 |:------|:-------|------:|-----:|-------:|:---------|
-| NLP | PPL ↓ | 8.20 ± 0.20 | 20.50 ± 1.29 | **8.15 ± 0.16** | −0.6% (*p*=0.44) |
-| ViT | Acc ↑ | 0.283 ± 0.005 | **0.305 ± 0.004** | 0.267 ± 0.007 | −5.4% (*p*=0.007) |
-| ResNet | Acc ↑ | 0.221 ± 0.005 | 0.208 ± 0.005 | 0.221 ± 0.002 | −0.3% (*p*=0.90) |
+| NLP | PPL ↓ | 8.20 ± 0.20 | 20.50 ± 1.29 | **8.15 ± 0.16** | −0.6% |
+| ViT | Acc ↑ | 0.283 ± 0.005 | **0.305 ± 0.004** | 0.267 ± 0.007 | −5.4% |
+| ResNet | Acc ↑ | 0.221 ± 0.005 | 0.208 ± 0.005 | 0.221 ± 0.002 | −0.3% |
 
-The NLP difference from AdamW is not significant. ResNet also has no significant
-difference from AdamW and beats Adam (*p*=0.003). ViT trails AdamW. Diffusion
-did not run: local CelebA was a flat JPEG folder, and `torchvision.datasets.CelebA`
-rejected it for missing annotations.
+The paired/Holm paper audit does not establish an NLP or ResNet advantage
+against AdamW. ViT is worse (adjusted p=0.0294). A nonsignificant difference
+does not establish equivalence. Diffusion did not run: local CelebA was a flat
+JPEG folder, and the historical dataset loader rejected missing annotations.
 
 ### Wall time (H100, ΨLogic / AdamW)
 
@@ -343,6 +354,11 @@ Details: [`benchmark/README.md`](benchmark/README.md).
   [SECURITY.md](SECURITY.md).
 
 ## Research documents
+
+The active [research direction](research/RESEARCH_DIRECTION.md) and
+[roadmap](ROADMAP.md) prioritize detector controls and strict small pilots
+before scaling. A separate [GPT-6 Astra agent task](research/prompts/GPT6_ASTRA_THEORY.md)
+covers the next theoretical investigation; no new detector theorem is claimed.
 
 The [convergence notes](research/convergence/README.md) include the assumptions,
 proofs, counterexamples and exact scope of the Lean checks. The main result

@@ -24,14 +24,14 @@ from __future__ import annotations
 import argparse
 from typing import List, Optional
 
-from .config import ARENAS, OPTIMIZERS, ArenaConfig, BenchmarkConfig
+from .config import ARENAS, OPTIMIZERS, RESEARCH_OPTIMIZERS, BenchmarkConfig
 from .runner import BenchmarkRunner
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="fairbench",
-        description="Bias-free cross-domain optimizer benchmark (Adam/AdamW/Lion/PsiLogic).",
+        description="Cross-domain optimizer benchmark with an opt-in strict research protocol.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
 
@@ -42,7 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--optimizers",
         nargs="+",
-        choices=OPTIMIZERS,
+        choices=OPTIMIZERS + RESEARCH_OPTIMIZERS,
         default=list(OPTIMIZERS),
         help="Optimizers to compare.",
     )
@@ -138,63 +138,82 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--config", default=None, help="Load a BenchmarkConfig JSON; CLI flags override it."
     )
+    p.add_argument("--strict", action="store_true", help="Fail-closed research protocol (NLP/ViT).")
+    p.add_argument("--tuning-seeds", nargs="+", type=int, help="Seeds used only for LR selection.")
+    p.add_argument("--weight-decay", type=float, help="Weight decay in strict mode.")
+    p.add_argument("--constant-trust", type=float, help="Constant trust research control.")
+    p.add_argument("--detector-warmup", type=int, help="Explicit strict detector warmup.")
+    p.add_argument("--target", type=float, help="Tuning-derived time-to-target threshold.")
+
+    # Only explicitly supplied options may override a loaded JSON config.
+    for action in p._actions:
+        if action.dest != "help":
+            action.default = argparse.SUPPRESS
 
     return p
 
 
 def config_from_args(args: argparse.Namespace) -> BenchmarkConfig:
     """Translate parsed CLI args (and optional JSON) into a BenchmarkConfig."""
-    cfg = BenchmarkConfig.from_json(args.config) if args.config else BenchmarkConfig()
+    config_path = getattr(args, "config", None)
+    cfg = BenchmarkConfig.from_json(config_path) if config_path else BenchmarkConfig()
 
-    cfg.arenas = list(args.arenas)
-    cfg.optimizers = list(args.optimizers)
-    cfg.seeds = list(args.seeds)
-
-    cfg.sweep.lr_min = args.lr_min
-    cfg.sweep.lr_max = args.lr_max
-    cfg.sweep.num_lrs = args.num_lrs
-    cfg.sweep.max_steps = args.sweep_steps
-    cfg.sweep.max_epochs = args.sweep_epochs
-
-    cfg.train.seeds = list(args.seeds)
-    cfg.train.max_steps = args.max_steps
-    cfg.train.max_epochs = args.max_epochs
-    cfg.train.eval_every = args.eval_every
-    cfg.train.grad_clip = args.grad_clip
-    cfg.train.use_scheduler = not args.no_scheduler
-    cfg.train.warmup_steps = args.warmup_steps
-
-    cfg.hardware.device = args.device
-    cfg.hardware.amp = not args.no_amp
-    cfg.hardware.amp_dtype = args.amp_dtype
-    cfg.hardware.use_foreach = not args.no_foreach
-    cfg.hardware.compile_model = args.compile
-    cfg.hardware.num_workers = args.num_workers
-
-    cfg.logging.output_dir = args.output_dir
-    cfg.logging.tensorboard = not args.no_tensorboard
-    cfg.logging.wandb = args.wandb
-    cfg.logging.wandb_project = args.wandb_project
-    cfg.logging.wandb_entity = args.wandb_entity
-    cfg.logging.plots = not args.no_plots
-    cfg.logging.log_every = args.log_every
-
-    cfg.synthetic = args.synthetic
-    cfg.offline = args.offline
-
-    # Per-arena config: shared batch size + data root.
+    mappings = {
+        "arenas": (cfg, "arenas"),
+        "optimizers": (cfg, "optimizers"),
+        "seeds": (cfg.train, "seeds"),
+        "tuning_seeds": (cfg.sweep, "seeds"),
+        "lr_min": (cfg.sweep, "lr_min"),
+        "lr_max": (cfg.sweep, "lr_max"),
+        "num_lrs": (cfg.sweep, "num_lrs"),
+        "sweep_steps": (cfg.sweep, "max_steps"),
+        "sweep_epochs": (cfg.sweep, "max_epochs"),
+        "max_steps": (cfg.train, "max_steps"),
+        "max_epochs": (cfg.train, "max_epochs"),
+        "eval_every": (cfg.train, "eval_every"),
+        "grad_clip": (cfg.train, "grad_clip"),
+        "warmup_steps": (cfg.train, "warmup_steps"),
+        "device": (cfg.hardware, "device"),
+        "amp_dtype": (cfg.hardware, "amp_dtype"),
+        "compile": (cfg.hardware, "compile_model"),
+        "num_workers": (cfg.hardware, "num_workers"),
+        "output_dir": (cfg.logging, "output_dir"),
+        "wandb": (cfg.logging, "wandb"),
+        "wandb_project": (cfg.logging, "wandb_project"),
+        "wandb_entity": (cfg.logging, "wandb_entity"),
+        "log_every": (cfg.logging, "log_every"),
+        "synthetic": (cfg, "synthetic"),
+        "offline": (cfg, "offline"),
+        "strict": (cfg, "strict"),
+        "weight_decay": (cfg, "weight_decay"),
+        "constant_trust": (cfg, "constant_trust"),
+        "detector_warmup": (cfg, "detector_warmup"),
+        "target": (cfg, "target"),
+    }
+    for option, (obj, attr) in mappings.items():
+        if hasattr(args, option):
+            setattr(obj, attr, getattr(args, option))
+    for option, obj, attr in [
+        ("no_scheduler", cfg.train, "use_scheduler"),
+        ("no_amp", cfg.hardware, "amp"),
+        ("no_foreach", cfg.hardware, "use_foreach"),
+        ("no_tensorboard", cfg.logging, "tensorboard"),
+        ("no_plots", cfg.logging, "plots"),
+    ]:
+        if hasattr(args, option):
+            setattr(obj, attr, not getattr(args, option))
     for arena in cfg.arenas:
         acfg = cfg.arena_config(arena)
-        acfg.batch_size = args.batch_size
-        acfg.data_root = args.data_root
-
-    # Fixed LR handling.
-    if args.fixed_lr is not None or args.no_sweep:
-        lr = args.fixed_lr if args.fixed_lr is not None else 1e-3
+        if hasattr(args, "batch_size"):
+            acfg.batch_size = args.batch_size
+        if hasattr(args, "data_root"):
+            acfg.data_root = args.data_root
+    if hasattr(args, "fixed_lr") or getattr(args, "no_sweep", False):
+        lr = getattr(args, "fixed_lr", 1e-3)
         cfg.fixed_lrs = {a: dict.fromkeys(cfg.optimizers, lr) for a in cfg.arenas}
 
     # Smoke test: shrink everything and force synthetic CPU-friendly settings.
-    if args.smoke_test:
+    if getattr(args, "smoke_test", False):
         cfg.synthetic = True
         cfg.seeds = [0, 1]
         cfg.train.seeds = [0, 1]
@@ -206,6 +225,10 @@ def config_from_args(args: argparse.Namespace) -> BenchmarkConfig:
         cfg.train.eval_every = 5
         cfg.train.warmup_steps = 2
         cfg.logging.log_every = 1
+        if cfg.strict:
+            cfg.detector_warmup = 1
+            cfg.sweep.seeds = [3, 4]
+            cfg.sweep.explicit_grid = [1e-3]
         for arena in cfg.arenas:
             acfg = cfg.arena_config(arena)
             acfg.batch_size = 4
@@ -223,19 +246,22 @@ def config_from_args(args: argparse.Namespace) -> BenchmarkConfig:
                     "timesteps": 50,  # diffusion
                 }
             )
+            if cfg.strict and arena == "vit":
+                acfg.extra["architecture"] = "smoke:tiny_vit"
 
+    cfg.validate()
     return cfg
 
 
 def main(argv: Optional[list[str]] = None) -> int:
     args = build_parser().parse_args(argv)
-    if args.download_datasets:
+    if getattr(args, "download_datasets", False):
         from .datasets import download_all, print_upload_instructions
         from .logging_utils import setup_console_logging
 
         setup_console_logging()
-        download_all(data_root=args.data_root)
-        print_upload_instructions(args.data_root)
+        download_all(data_root=getattr(args, "data_root", "./data"))
+        print_upload_instructions(getattr(args, "data_root", "./data"))
         return 0
 
     cfg = config_from_args(args)

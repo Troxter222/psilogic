@@ -1,101 +1,69 @@
-"""PsiLogic-specific diagnostics.
-
-PsiLogic augments Adam with a chaos-conditioned damping term driven by a dual
-EMA of the (scale-normalized) gradient norm:
-
-    fast_t = 0.90 * fast + 0.10 * gn   (tau ~ 10 steps)
-    slow_t = 0.99 * slow + 0.01 * gn   (tau ~ 100 steps)
-    ratio  = fast_t / slow_t
-    chaos_t = tanh(slow_t) * (1 + 0.5 * tanh(relu(ratio - 1)))
-
-This module extracts those internal signals so the benchmark can report the
-dynamics requested by the paper: ``chaos_t`` over time and the ``fast_t -
-slow_t`` gap. It degrades gracefully for non-PsiLogic optimizers (returns an
-empty dict), so the training loop can call it unconditionally.
-"""
+"""Read actual detector state and applied trust; never fabricate an inactive signal."""
 
 from __future__ import annotations
 
-import math
-from typing import Dict
-
+import torch
 from torch.optim.optimizer import Optimizer
+
+from psilogic._chaos import auto_gamma, effective_gamma_and_qd, effective_warmup
 
 from .optimizers import is_psilogic
 
 
-def _chaos_from(slow: float, ratio: float) -> float:
-    """Reproduce PsiLogic's scalar ``chaos_t`` from aggregate slow/ratio."""
-    return math.tanh(slow) * (1.0 + 0.5 * math.tanh(max(ratio - 1.0, 0.0)))
-
-
 def psilogic_chaos_metrics(optimizer: Optimizer) -> dict[str, float]:
-    """Return aggregate PsiLogic chaos signals, or ``{}`` for other optimizers.
+    """Tensor-weighted statistics; trust comes from the actual control if present.
 
-    Keys (all parameter-averaged across groups):
-        ``psi/fast_t``    -- responsive gradient-norm EMA.
-        ``psi/slow_t``    -- stable baseline EMA.
-        ``psi/ratio_t``   -- fast/slow ratio (chaos detector).
-        ``psi/chaos_t``   -- derived damping coefficient in [0, ~1.5].
-        ``psi/fast_minus_slow`` -- the fast/slow gap requested by the paper.
-        ``psi/spike_rate``-- fraction of parameter tensors currently gated.
+    With inactive cancellation, stored soft_chaos=0 and trust=1 are preserved.
+    Reading CUDA scalars synchronizes, so callers must throttle this diagnostic.
     """
     if not is_psilogic(optimizer):
         return {}
-
-    # Preferred path: the library's own diagnostics helper (averages per group).
-    try:
-        from psilogic import debug as psi_debug  # type: ignore
-
-        stats = psi_debug.chaos_stats(optimizer)
-        if not stats:
-            return {}
-        # Aggregate across param groups, weighting by parameter count.
-        total = sum(max(s.get("n_params", 0), 0) for s in stats) or len(stats)
-        fast = sum(s["fast_mean"] * max(s.get("n_params", 1), 1) for s in stats) / total
-        slow = sum(s["slow_mean"] * max(s.get("n_params", 1), 1) for s in stats) / total
-        ratio = sum(s["ratio_mean"] * max(s.get("n_params", 1), 1) for s in stats) / total
-        spike = sum(s["spike_rate"] * max(s.get("n_params", 1), 1) for s in stats) / total
-        soft = (
-            sum(s.get("soft_chaos_mean", 0.0) * max(s.get("n_params", 1), 1) for s in stats) / total
-        )
-        return {
-            "psi/fast_t": float(fast),
-            "psi/slow_t": float(slow),
-            "psi/ratio_t": float(ratio),
-            "psi/chaos_t": float(soft if soft > 0 else _chaos_from(slow, ratio)),
-            "psi/fast_minus_slow": float(fast - slow),
-            "psi/spike_rate": float(spike),
-            "psi/soft_chaos": float(soft),
-        }
-    except Exception:
-        pass
-
-    # Fallback: read per-parameter state directly (works across psilogic versions).
-    try:
-        from psilogic import get_chaos_metrics  # type: ignore
-    except Exception:
-        return {}
-
-    fasts, slows, ratios = [], [], []
+    fasts, slows, ratios, signals, trusts, caps = [], [], [], [], [], []
     for group in optimizer.param_groups:
-        for p in group["params"]:
-            state = optimizer.state.get(p)
+        for param in group["params"]:
+            state = optimizer.state.get(param)
             if not state or "fast" not in state:
                 continue
-            m = get_chaos_metrics(state)
-            fasts.append(m["fast"])
-            slows.append(m["slow"])
-            ratios.append(m["ratio"])
+            fast, slow = float(state["fast"]), float(state["slow"])
+            soft = float(state["soft_chaos"])
+            step = int(state["t"])
+            gamma, _ = effective_gamma_and_qd(step, group["gamma_T_max"], group["gamma"], 0.0)
+            if group["gamma_auto"]:
+                gamma = auto_gamma(slow, step, gamma)
+            gain = effective_warmup(step, group["gamma_T_max"], group["chaos_warmup"])
+            cancel = min(soft * gamma * group["p_ext"] * gain, min(group["max_cancel"], 0.99))
+            trust = float(state["applied_trust"]) if "applied_trust" in state else 1.0 - cancel
+            cap = (
+                float(state["research_cap_hit"])
+                if "research_cap_hit" in state
+                else float(cancel > 0 and cancel >= min(group["max_cancel"], 0.99) - 1e-7)
+            )
+            fasts.append(fast)
+            slows.append(slow)
+            ratios.append(fast / (slow + group["eps"]))
+            signals.append(soft)
+            trusts.append(trust)
+            caps.append(cap)
     if not fasts:
         return {}
-    fast = sum(fasts) / len(fasts)
-    slow = sum(slows) / len(slows)
-    ratio = sum(ratios) / len(ratios)
+
+    def mean(values):
+        return sum(values) / len(values)
+
+    quantiles = torch.tensor(trusts).quantile(torch.tensor([0.1, 0.5, 0.9])).tolist()
     return {
-        "psi/fast_t": float(fast),
-        "psi/slow_t": float(slow),
-        "psi/ratio_t": float(ratio),
-        "psi/chaos_t": float(_chaos_from(slow, ratio)),
-        "psi/fast_minus_slow": float(fast - slow),
+        "psi/fast_t": mean(fasts),
+        "psi/slow_t": mean(slows),
+        "psi/ratio_t": mean(ratios),
+        "psi/chaos_t": mean(signals),
+        "psi/soft_chaos": mean(signals),
+        "psi/fast_minus_slow": mean(fasts) - mean(slows),
+        "psi/spike_rate": mean([float(r > 1) for r in ratios]),
+        "psi/trust_mean": mean(trusts),
+        "psi/trust_min": min(trusts),
+        "psi/trust_max": max(trusts),
+        "psi/trust_p10": quantiles[0],
+        "psi/trust_p50": quantiles[1],
+        "psi/trust_p90": quantiles[2],
+        "psi/cap_rate": mean(caps),
     }

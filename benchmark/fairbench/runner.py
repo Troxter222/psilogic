@@ -6,7 +6,7 @@ Layers, smallest to largest:
   job and returns its metrics/history. Task-agnostic; all task logic lives in
   the arena.
 * :class:`LRSweeper` -- Stage 1 of the Fair-Play protocol: short per-optimizer
-  LR search that removes tuning bias.
+  LR search with separate tuning seeds in strict mode.
 * :class:`BenchmarkRunner` -- Stage 2 + bookkeeping: identical-init multi-seed
   training, CSV/plot export and Mean+/-Std + t-test statistics.
 """
@@ -19,6 +19,7 @@ import math
 import os
 import time
 from dataclasses import dataclass, field
+from importlib.util import find_spec
 from typing import Any, Dict, List, Optional, Tuple
 
 import torch
@@ -41,6 +42,7 @@ from .metrics import (
 )
 from .optimizers import build_optimizer
 from .probe import psilogic_chaos_metrics
+from .provenance import optimizer_manifest, source_manifest, write_json
 from .utils import (
     amp_dtype_from_str,
     cosine_warmup_lambda,
@@ -71,6 +73,7 @@ class RunResult:
     step_history: list[dict[str, Any]] = field(default_factory=list)
     failed: bool = False
     error: Optional[str] = None
+    resolved: dict[str, Any] = field(default_factory=dict)
 
 
 def _make_loader(
@@ -92,7 +95,7 @@ def _make_loader(
         num_workers=num_workers,
         pin_memory=pin_memory,
         drop_last=drop_last,
-        generator=generator if shuffle else None,
+        generator=generator,
     )
 
 
@@ -143,6 +146,7 @@ class TrainEngine:
         logger: Optional[ExperimentLogger] = None,
         record_history: bool = True,
         use_scheduler: bool = True,
+        phase: str = "evaluation",
     ) -> RunResult:
         arena = self.arena
         cfg = self.cfg
@@ -156,6 +160,8 @@ class TrainEngine:
             try:
                 model = torch.compile(model)  # type: ignore
             except Exception as exc:
+                if cfg.strict:
+                    raise
                 LOGGER.warning("torch.compile failed (%s); continuing uncompiled.", exc)
         model.train()
 
@@ -180,14 +186,19 @@ class TrainEngine:
 
         steps_per_epoch = len(train_loader)
         total_steps = min(max_steps, max_epochs * steps_per_epoch) if steps_per_epoch else max_steps
+        if not steps_per_epoch:
+            raise ValueError("Training loader is empty; reduce batch size or provide more data.")
 
         optimizer = build_optimizer(
             optimizer_name,
             model.parameters(),
             lr=lr,
-            weight_decay=arena.default_weight_decay,
+            weight_decay=cfg.weight_decay if cfg.strict else arena.default_weight_decay,
             use_foreach=cfg.hardware.use_foreach,
             psilogic_kwargs=arena.psilogic_kwargs() if optimizer_name == "psilogic" else None,
+            strict=cfg.strict,
+            constant_trust=cfg.constant_trust,
+            detector_warmup=cfg.detector_warmup,
         )
         scheduler = None
         if use_scheduler and cfg.train.use_scheduler:
@@ -195,6 +206,33 @@ class TrainEngine:
                 optimizer, cosine_warmup_lambda(cfg.train.warmup_steps, total_steps)
             )
         scaler = self._build_scaler()
+        result.resolved = {
+            "phase": phase,
+            "arena": arena.name,
+            "optimizer": optimizer_name,
+            "seed": seed,
+            "lr": lr,
+            "batch_size": arena.batch_size,
+            "model_class": f"{type(model).__module__}.{type(model).__qualname__}",
+            "model_repr": repr(model),
+            "model_config": getattr(model, "cfg", None),
+            "parameter_count": count_parameters(model),
+            "optimizer_config": optimizer_manifest(optimizer, cfg.strict),
+            "total_steps": total_steps,
+            "max_epochs": max_epochs,
+            "scheduler": {
+                "enabled": scheduler is not None,
+                "warmup_steps": cfg.train.warmup_steps,
+                "horizon": total_steps,
+            },
+            "hardware": self.device_info,
+            "amp": cfg.hardware.amp,
+            "amp_dtype": str(self.amp_dtype),
+            "grad_clip": cfg.train.grad_clip,
+            "data_manifest": arena.data_manifest,
+        }
+        if cfg.strict and phase == "tuning" and total_steps <= cfg.detector_warmup:
+            raise ValueError("Tuning budget must extend past detector warmup.")
 
         LOGGER.info(
             "[%s/%s/seed%d] lr=%.2e | %s | %s params=%.2fM | %d steps",
@@ -212,6 +250,7 @@ class TrainEngine:
         global_step = 0
         running_peak_vram = 0.0
         t_run_start = time.perf_counter()
+        reached_at = None
 
         try:
             for epoch in range(max_epochs):
@@ -272,6 +311,16 @@ class TrainEngine:
                         val_metrics = self._evaluate(model, val_loader)
                         if logger is not None:
                             logger.log({f"val/{k}": v for k, v in val_metrics.items()}, global_step)
+                        if cfg.target is not None and reached_at is None:
+                            value = val_metrics.get(arena.primary_metric, float("nan"))
+                            reached = (
+                                value <= cfg.target
+                                if arena.primary_mode == "min"
+                                else value >= cfg.target
+                            )
+                            if math.isfinite(value) and reached:
+                                cuda_sync(self.device)
+                                reached_at = time.perf_counter() - t_run_start
                         if record_history:
                             row = {"step": global_step, "epoch": epoch, "split": "val"}
                             row.update(val_metrics)
@@ -296,10 +345,51 @@ class TrainEngine:
 
         # --- final evaluation ---------------------------------------------
         final_metrics = self._evaluate(model, val_loader)
+        if not math.isfinite(final_metrics.get(arena.primary_metric, float("nan"))):
+            result.failed = True
+            result.error = result.error or "non-finite-evaluation"
+        cuda_sync(self.device)
         final_metrics["peak_vram_mb"] = running_peak_vram
         final_metrics["wall_time_s"] = time.perf_counter() - t_run_start
+        if cfg.target is not None:
+            value = final_metrics.get(arena.primary_metric, float("nan"))
+            reached = value <= cfg.target if arena.primary_mode == "min" else value >= cfg.target
+            if math.isfinite(value) and reached and reached_at is None:
+                reached_at = final_metrics["wall_time_s"]
+            final_metrics["target_reached"] = float(reached_at is not None and not result.failed)
+            final_metrics["time_to_target_or_censor_s"] = (
+                reached_at if reached_at is not None else final_metrics["wall_time_s"]
+            )
+        if cfg.strict and cfg.evaluate_test and phase == "evaluation" and not result.failed:
+            if arena.test_dataset is None:
+                raise ValueError("Strict evaluation requires an untouched test dataset.")
+            test_loader = _make_loader(
+                arena.test_dataset,
+                arena.batch_size,
+                False,
+                seed,
+                cfg.hardware.num_workers,
+                cfg.hardware.pin_memory,
+                False,
+            )
+            test_start = time.perf_counter()
+            test_metrics = self._evaluate(model, test_loader)
+            cuda_sync(self.device)
+            final_metrics["test_time_s"] = time.perf_counter() - test_start
+            for key, value in test_metrics.items():
+                final_metrics["test_" + (key[4:] if key.startswith("val_") else key)] = value
+            if not math.isfinite(test_metrics.get(arena.primary_metric, float("nan"))):
+                result.failed, result.error = True, "non-finite-test"
         result.final_metrics = final_metrics
         result.primary_value = final_metrics.get(arena.primary_metric, float("nan"))
+        result.resolved.update(
+            completed_steps=global_step,
+            failed=result.failed,
+            error=result.error,
+            final_metrics=final_metrics,
+        )
+        run_id = f"{arena.name}_{optimizer_name}_{phase}_seed{seed}_lr{lr:.12g}"
+        write_json(os.path.join(cfg.logging.output_dir, "runs", run_id + ".json"), result.resolved)
 
         if logger is not None:
             logger.log({f"final/{k}": v for k, v in final_metrics.items()}, global_step)
@@ -336,7 +426,7 @@ class LRSweeper:
         self, optimizer_name: str, init_state: dict[str, torch.Tensor], seed: int
     ) -> tuple[float, list[dict[str, Any]]]:
         arena = self.engine.arena
-        grid = self.cfg.sweep.grid()
+        grid = self.cfg.sweep.grid(optimizer_name)
         best_lr = grid[len(grid) // 2]  # geometric-median default
         best_value = -math.inf if arena.primary_mode == "max" else math.inf
         trials: list[dict[str, Any]] = []
@@ -344,49 +434,73 @@ class LRSweeper:
         LOGGER.info(
             "[%s/%s] LR sweep over %s", arena.name, optimizer_name, [f"{x:.1e}" for x in grid]
         )
+        seeds = self.cfg.sweep.seeds if self.cfg.strict else [seed]
         for lr in grid:
-            try:
-                res = self.engine.run(
-                    optimizer_name,
-                    lr,
-                    seed,
-                    init_state,
-                    max_steps=self.cfg.sweep.max_steps,
-                    max_epochs=self.cfg.sweep.max_epochs,
-                    eval_every=0,  # only final eval matters for selection
-                    logger=None,
-                    record_history=False,
-                    use_scheduler=False,  # short trials: a flat LR is the cleaner probe
-                )
-            except Exception as exc:
-                if is_oom_error(exc):
-                    LOGGER.warning(
-                        "[%s/%s] OOM at lr=%.1e; skipping.", arena.name, optimizer_name, lr
+            values = []
+            for trial_seed in seeds:
+                if self.cfg.strict:
+                    set_seed(trial_seed)
+                    trial_model = arena.build_model()
+                    trial_init = copy.deepcopy(trial_model.state_dict())
+                    del trial_model
+                else:
+                    trial_init = init_state
+                try:
+                    res = self.engine.run(
+                        optimizer_name,
+                        lr,
+                        trial_seed,
+                        trial_init,
+                        max_steps=self.cfg.sweep.max_steps,
+                        max_epochs=self.cfg.sweep.max_epochs,
+                        eval_every=0,
+                        logger=None,
+                        record_history=False,
+                        use_scheduler=self.cfg.strict,
+                        phase="tuning",
                     )
+                    value = res.primary_value
+                    failed, error = res.failed, res.error
+                except Exception as exc:
+                    if not is_oom_error(exc):
+                        raise
+                    value, failed, error = float("nan"), True, "cuda-oom"
                     self._free()
-                    continue
-                raise
-
-            value = res.primary_value
-            trials.append(
-                {"optimizer": optimizer_name, "lr": lr, "value": value, "failed": res.failed}
-            )
-            ok = math.isfinite(value) and not res.failed
-            better = ok and (
+                trials.append(
+                    {
+                        "optimizer": optimizer_name,
+                        "lr": lr,
+                        "seed": trial_seed,
+                        "value": value,
+                        "failed": failed,
+                        "error": error or "",
+                    }
+                )
+                if not failed and math.isfinite(value):
+                    values.append(value)
+            # A candidate must succeed for every tuning seed, not just its best run.
+            value = sum(values) / len(values) if len(values) == len(seeds) else float("nan")
+            better = math.isfinite(value) and (
                 (arena.primary_mode == "max" and value > best_value)
                 or (arena.primary_mode == "min" and value < best_value)
             )
             LOGGER.info(
-                "[%s/%s] lr=%.1e -> %s=%.4f%s",
+                "[%s/%s] lr=%.1e -> mean %s=%.4f",
                 arena.name,
                 optimizer_name,
                 lr,
                 arena.primary_metric,
                 value,
-                "  <-- best" if better else "",
             )
             if better:
                 best_value, best_lr = value, lr
+        if not math.isfinite(best_value):
+            raise RuntimeError(f"No successful LR candidate for {arena.name}/{optimizer_name}.")
+        if self.cfg.strict and len(grid) > 1 and best_lr in (grid[0], grid[-1]):
+            raise RuntimeError(
+                f"{arena.name}/{optimizer_name}: selected LR is on the grid boundary. "
+                "Expand the grid equally for all methods before confirmation."
+            )
 
         LOGGER.info(
             "[%s/%s] selected lr=%.2e (%s=%.4f)",
@@ -412,14 +526,29 @@ class BenchmarkRunner:
 
     def __init__(self, cfg: BenchmarkConfig):
         self.cfg = cfg
+        cfg.validate()
         setup_console_logging()
+        if cfg.strict and find_spec("scipy") is None:
+            raise RuntimeError(
+                "Strict statistical reporting requires scipy; install benchmark/requirements.txt."
+            )
+        if cfg.strict and cfg.hardware.device.startswith("cuda") and not torch.cuda.is_available():
+            raise RuntimeError("Strict mode cannot replace requested CUDA with CPU.")
         self.device = resolve_device(cfg.hardware.device)
         self.device_info = describe_device(self.device)
         self.gpu_label = format_device_label(self.device_info)
         if cfg.hardware.cudnn_benchmark and torch.cuda.is_available():
             torch.backends.cudnn.benchmark = True
 
+        if (
+            cfg.strict
+            and os.path.isdir(cfg.logging.output_dir)
+            and os.listdir(cfg.logging.output_dir)
+        ):
+            raise ValueError("Strict mode requires a new empty output directory.")
         os.makedirs(cfg.logging.output_dir, exist_ok=True)
+        source_manifest(cfg.logging.output_dir)
+        self._strict_comparisons = []
         config_path = os.path.join(cfg.logging.output_dir, "config.json")
         save_config_with_hardware(cfg, config_path, self.device_info)
         self.step_csv = CSVLogger(os.path.join(cfg.logging.output_dir, "steps.csv"))
@@ -444,6 +573,18 @@ class BenchmarkRunner:
                 self.run_arena(arena_name)
             except Exception as exc:
                 LOGGER.exception("Arena '%s' failed: %s", arena_name, exc)
+                write_json(
+                    os.path.join(self.cfg.logging.output_dir, "failure.json"),
+                    {
+                        "arena": arena_name,
+                        "error": str(exc),
+                        "incomplete": True,
+                    },
+                )
+                if self.cfg.strict:
+                    raise
+        if self.cfg.strict:
+            self._record_strict_significance()
         self._finalize_plots()
         LOGGER.info("Benchmark complete. Results in %s", self.cfg.logging.output_dir)
 
@@ -458,7 +599,7 @@ class BenchmarkRunner:
             pin_memory=self.cfg.hardware.pin_memory,
             synthetic=self.cfg.synthetic,
             offline=self.cfg.offline,
-            extra=acfg.extra,
+            extra={**acfg.extra, "strict": self.cfg.strict},
         )
         LOGGER.info("=== Arena: %s ===", arena_name)
         arena.prepare()
@@ -466,6 +607,11 @@ class BenchmarkRunner:
         # Build datasets once; per-run loaders are seeded copies (reproducible).
         base_train, base_val = arena.build_dataloaders()
         train_dataset, val_dataset = base_train.dataset, base_val.dataset
+        if self.cfg.strict:
+            write_json(
+                os.path.join(self.cfg.logging.output_dir, f"data_{arena_name}.json"),
+                arena.data_manifest,
+            )
         engine = TrainEngine(
             arena, self.cfg, self.device, train_dataset, val_dataset, self.device_info
         )
@@ -497,8 +643,9 @@ class BenchmarkRunner:
                 lr = best_lrs[optimizer_name]
                 res = self._run_with_oom_retry(engine, arena, optimizer_name, lr, seed, init_state)
                 self._record_run(res)
-                for metric, value in res.final_metrics.items():
-                    per_opt_finals[optimizer_name].setdefault(metric, {})[seed] = value
+                if not res.failed:
+                    for metric, value in res.final_metrics.items():
+                        per_opt_finals[optimizer_name].setdefault(metric, {})[seed] = value
 
         self._record_statistics(arena_name, per_opt_finals, best_lrs)
 
@@ -513,6 +660,8 @@ class BenchmarkRunner:
         explicit ``cfg.sweep_seed`` is honored as long as it doesn't collide
         with an evaluation seed; otherwise we derive one deterministically.
         """
+        if self.cfg.strict:
+            return self.cfg.sweep.seeds[0]
         explicit = getattr(self.cfg, "sweep_seed", None)
         if explicit is not None:
             if explicit in self.cfg.seeds:
@@ -578,6 +727,7 @@ class BenchmarkRunner:
         attempts = 0
         original_bs = arena.batch_size
         while True:
+            logger = self._make_logger(arena.name, optimizer_name, f"seed{seed}", lr)
             try:
                 res = engine.run(
                     optimizer_name,
@@ -587,13 +737,23 @@ class BenchmarkRunner:
                     max_steps=self.cfg.train.max_steps,
                     max_epochs=self.cfg.train.max_epochs,
                     eval_every=self.cfg.train.eval_every,
-                    logger=self._make_logger(arena.name, optimizer_name, f"seed{seed}", lr),
+                    logger=logger,
                     record_history=True,
                     use_scheduler=True,
                 )
                 arena.batch_size = original_bs
                 return res
             except Exception as exc:
+                if self.cfg.strict and is_oom_error(exc):
+                    arena.batch_size = original_bs
+                    return RunResult(
+                        arena.name,
+                        optimizer_name,
+                        seed,
+                        lr,
+                        failed=True,
+                        error="cuda-oom; batch unchanged",
+                    )
                 if not is_oom_error(exc) or attempts >= 2 or arena.batch_size <= 1:
                     arena.batch_size = original_bs
                     if is_oom_error(exc):
@@ -623,6 +783,8 @@ class BenchmarkRunner:
                 gc.collect()
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()
+            finally:
+                logger.close()
 
     def _make_logger(self, arena: str, optimizer: str, tag: str, lr: float) -> ExperimentLogger:
         return ExperimentLogger(
@@ -647,6 +809,22 @@ class BenchmarkRunner:
         )
 
     def _record_run(self, res: RunResult) -> None:
+        if res.failed and not res.resolved:
+            write_json(
+                os.path.join(
+                    self.cfg.logging.output_dir,
+                    "runs",
+                    f"{res.arena}_{res.optimizer}_evaluation_seed{res.seed}_lr{res.lr:.12g}.json",
+                ),
+                {
+                    "arena": res.arena,
+                    "optimizer": res.optimizer,
+                    "seed": res.seed,
+                    "lr": res.lr,
+                    "failed": True,
+                    "error": res.error,
+                },
+            )
         hw = {
             "gpu_name": self.device_info.get("gpu_name"),
             "device": self.device_info.get("device"),
@@ -698,6 +876,10 @@ class BenchmarkRunner:
                 row[f"{metric}_std"] = agg.std
                 row[f"{metric}_n"] = agg.n
             self.aggregate_csv.append(row)
+
+        if self.cfg.strict:
+            self._strict_comparisons.append((arena_name, per_opt_finals))
+            return
 
         # Significance: reference optimizer vs each baseline, per metric.
         # Runs share seeds/inits across optimizers (see run_arena), so each
@@ -755,3 +937,77 @@ class BenchmarkRunner:
             written = plot_learning_curves(self.step_csv.path, plot_dir, split=split)
             for path in written:
                 LOGGER.info("Wrote plot %s", path)
+
+    def _record_strict_significance(self) -> None:
+        """Primary tests across tasks; declare distinct mechanism/control families.
+
+        Failed runs stay in summary.csv. Tests use complete seed pairs only and
+        record their count; missing pairs never imply an equivalence result.
+        """
+        families = {"primary": [], "trust_controls": [], "secondary": []}
+        for arena, finals in self._strict_comparisons:
+            if self.cfg.evaluate_test:
+                metric = "test_loss" if arena == "nlp" else "test_acc"
+            else:
+                metric = "val_loss" if arena == "nlp" else "val_acc"
+            reference = finals.get("psilogic", {}).get(metric, {})
+            for baseline, metrics in finals.items():
+                if baseline == "psilogic":
+                    continue
+                values = metrics.get(metric, {})
+                seeds = sorted(
+                    s
+                    for s in set(reference) & set(values)
+                    if math.isfinite(reference[s]) and math.isfinite(values[s])
+                )
+                a, b = [reference[s] for s in seeds], [values[s] for s in seeds]
+                tt = paired_ttest(a, b)
+                family = (
+                    "primary"
+                    if baseline in {"adamw", "psilogic_none"}
+                    else (
+                        "trust_controls"
+                        if baseline in {"psilogic_constant", "psilogic_delayed"}
+                        else "secondary"
+                    )
+                )
+                differences = [x - y for x, y in zip(a, b)]
+                effect = aggregate(differences)
+                ci = (float("nan"), float("nan"))
+                if len(differences) >= 2:
+                    from scipy.stats import t
+
+                    margin = (
+                        float(t.ppf(0.975, len(differences) - 1))
+                        * effect.std
+                        / math.sqrt(len(differences))
+                    )
+                    ci = effect.mean - margin, effect.mean + margin
+                families[family].append(
+                    {
+                        "arena": arena,
+                        "metric": metric,
+                        "reference": "psilogic",
+                        "baseline": baseline,
+                        "family": family,
+                        "n_pairs": tt.n_pairs,
+                        "planned_pairs": len(self.cfg.seeds),
+                        "complete_pairs": len(seeds) == len(self.cfg.seeds),
+                        "paired_seeds": seeds,
+                        "mean_difference": effect.mean,
+                        "sd_difference": effect.std,
+                        "cohens_dz": tt.cohens_dz,
+                        "p_value": tt.p_value,
+                        "mean_difference_ci95_low": ci[0],
+                        "mean_difference_ci95_high": ci[1],
+                        "p_value_holm": None,
+                        "significant_holm_p<0.05": False,
+                        "inference": "exploratory; no equivalence claim",
+                    }
+                )
+        for rows in families.values():
+            adjusted, reject = holm_bonferroni([r["p_value"] for r in rows])
+            for row, p_holm, significant in zip(rows, adjusted, reject):
+                row.update(p_value_holm=p_holm, **{"significant_holm_p<0.05": significant})
+                self.stats_csv.append(row)
+        write_json(os.path.join(self.cfg.logging.output_dir, "comparison_families.json"), families)

@@ -1,9 +1,14 @@
 # FairBench
 
+For new mechanism experiments, use the opt-in
+[strict NLP/ViT protocol](STRICT_PROTOCOL.md). It supplies separate tuning/test
+splits, fixed architectures, real-detector controls and complete run records.
+The saved historical snapshots are not reruns of that new protocol.
+
 PyTorch harness for comparing Adam, AdamW, Lion, and PsiLogic on four tasks.
 Each optimizer gets its own learning-rate search. Runs that share a seed start
-from the same weights. Results are mean ± std, with a Welch *t*-test (p-value
-and Cohen's *d*).
+from the same weights. Current analyses use seed-paired tests with Holm
+correction; historical saved analyzers and their scope are described in [PAPER.md](../PAPER.md).
 
 | Optimizer | Source |
 |-----------|--------|
