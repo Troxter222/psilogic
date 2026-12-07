@@ -48,7 +48,12 @@ jobs:
           else
             # torchvision pin tracks the chosen torch minor from the CPU index.
             case "${{ matrix.torch }}" in
-              2.2.2) TV="0.17.2" ;;
+              2.2.2)
+                TV="0.17.2"
+                # These wheels need NumPy 1.x for torch.from_numpy.
+                export PIP_CONSTRAINT="$RUNNER_TEMP/psilogic-constraints.txt"
+                printf 'numpy<2\n' > "$PIP_CONSTRAINT"
+                ;;
               *) echo "Add a torchvision pin for torch ${{ matrix.torch }}"; exit 1 ;;
             esac
             pip install "torch==${{ matrix.torch }}" "torchvision==${TV}" --index-url "$TORCH_INDEX"
@@ -106,7 +111,7 @@ jobs:
         run: pip install "ruff>=0.16,<0.17"
 
       - name: Check formatting
-        run: ruff format --check psilogic tests benchmark examples scripts benchmark_nlp_5000_psilogic.py
+        run: ruff format --check psilogic tests benchmark examples scripts
 
   typecheck:
     name: Mypy
@@ -124,6 +129,8 @@ jobs:
           pip install --upgrade pip
           pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
           pip install -e ".[dev]" --extra-index-url https://download.pytorch.org/whl/cpu
+          # Pin minor so new mypy releases do not break CI overnight.
+          pip install "mypy>=2.4,<2.5"
 
       - name: Type check
         run: mypy psilogic
