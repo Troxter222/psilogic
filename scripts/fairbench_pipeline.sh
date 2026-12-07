@@ -15,9 +15,9 @@ set -uo pipefail
 
 # Path to the directory that CONTAINS the `fairbench` package (i.e. the dir
 # where `python -m fairbench...` actually finds the module). Defaults to
-# <repo>/benchmark next to this script. Override with BENCHMARK_DIR if needed.
+# <repo>/benchmark (one level above scripts/). Override with BENCHMARK_DIR if needed.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BENCHMARK_DIR="${BENCHMARK_DIR:-${SCRIPT_DIR}/benchmark}"
+BENCHMARK_DIR="${BENCHMARK_DIR:-${SCRIPT_DIR}/../benchmark}"
 
 if [[ ! -d "${BENCHMARK_DIR}/fairbench" ]]; then
     echo "Error: '${BENCHMARK_DIR}/fairbench' not found." >&2

@@ -69,7 +69,7 @@ continues.
 
 Written under `--output-dir`. The June H100 reference run is committed at
 `results/full/`. The later partial H100 snapshot is in `results/fused_h100/`;
-README and PAPER distinguish the two. `logs.md` describes the historical run.
+README and PAPER distinguish the two. [`docs/history/logs.md`](../docs/history/logs.md) describes the historical run.
 
 ```
 results/full/
