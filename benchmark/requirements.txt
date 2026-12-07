@@ -14,7 +14,7 @@ pandas>=2.3.3               # CSV analysis / LaTeX tables
 matplotlib>=3.10.9          # learning-curve plots with std bands
 
 # External logging (optional)
-tensorboard>=2.21.0
+tensorboard>=2.22.0
 wandb>=0.28.1
 
 # Optional metrics
