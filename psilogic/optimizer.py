@@ -345,7 +345,7 @@ class PsiLogic(Optimizer):
 
     def state_dict(self) -> dict[str, Any]:
         """Return the optimizer state tagged with the PsiLogic schema version."""
-        sd = super().state_dict()
+        sd: dict[str, Any] = super().state_dict()
         sd[_STATE_DICT_SCHEMA_KEY] = _STATE_DICT_SCHEMA_VERSION
         for group in sd["param_groups"]:
             for key in [k for k in group if str(k).startswith("_psilogic")]:
