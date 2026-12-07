@@ -72,7 +72,7 @@ CI is `.github/workflows/ci.yml` (ruff + pytest on a Python/torch matrix). Keep 
 | `examples/` | recipes |
 | `scripts/` | profilers, arXiv PDF build, research helpers |
 | `arxiv/` | paper source (`paper.tex`) |
-| `run_fairbench.sh` | tmux launcher for a long FairBench run |
+| `scripts/run_fairbench.sh` | tmux launcher for a long FairBench run |
 
 | You changed | Also update |
 |:------------|:------------|
@@ -124,7 +124,7 @@ cd benchmark
 python -m fairbench --smoke-test --device cpu --no-amp --num-workers 0
 ```
 
-Flags and the full protocol: [benchmark/README.md](benchmark/README.md). From the repo root, `./run_fairbench.sh` starts a long run in tmux.
+Flags and the full protocol: [benchmark/README.md](benchmark/README.md). From the repo root, `./scripts/run_fairbench.sh` starts a long run in tmux.
 
 Re-run FairBench if you changed optimizer math, a default the arenas actually use, or a number you would cite as wall time or quality. A refactor that keeps the same numbers does not need a new run. Check `tests/test_numerical_parity.py` and `tests/test_adamw_equivalence.py`.
 
