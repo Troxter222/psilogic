@@ -19,7 +19,7 @@ trust_t = 1 − min(γ_t · P · w_t · chaos_t, max_cancel)
 
 ## Install
 
-Python ≥ 3.8, PyTorch ≥ 1.9. Triton optional (fused CUDA step).
+Python ≥ 3.9, PyTorch ≥ 1.9. Triton optional (fused CUDA step).
 
 ```bash
 pip install psilogic
@@ -167,7 +167,7 @@ Fused re-run (24 Sep 2026):
 [`aggregate.csv`](benchmark/results/fused_h100/aggregate.csv),
 [`significance.csv`](benchmark/results/fused_h100/significance.csv),
 [`PROOF.md`](benchmark/results/fused_h100/PROOF.md).
-Pre-FairBench archive: [`OLD_RESULTS.md`](OLD_RESULTS.md).
+Pre-FairBench archive: [`OLD_RESULTS.md`](docs/history/OLD_RESULTS.md).
 
 Historical shared protocol: stage-1 LR sweep (500 steps, 7 LRs), stage-2 2000 steps,
 3 seeds, intended identical init per seed, bf16 AMP, `grad_clip=1.0`. Saved
@@ -314,7 +314,7 @@ trainer = L.Trainer(callbacks=[ChaosMonitorCallback(log_every_n_steps=100)])
 Paper FairBench output: [`benchmark/results/full/`](benchmark/results/full/).
 Fused H100 re-run: [`benchmark/results/fused_h100/`](benchmark/results/fused_h100/).
 Root `results/` and `benchmark/results/local_full/` are local scratch.
-`./run_fairbench.sh` is a longer local recipe (5 seeds / 5000 steps / fp16),
+`./scripts/run_fairbench.sh` is a longer local recipe (5 seeds / 5000 steps / fp16),
 not the paper protocol.
 
 ## Reproduce
@@ -325,7 +325,7 @@ cd psilogic
 pip install -e ".[benchmark]"
 pip install -r benchmark/requirements.txt
 
-./run_fairbench.sh   # optional long run
+./scripts/run_fairbench.sh   # optional long run
 
 cd benchmark
 python -m fairbench.download --data-root ./data
@@ -391,4 +391,4 @@ checks and distinguish them from the original experiment and proof-audit logs.
 MIT © 2026 Ali (Troxter222) — [LICENSE](LICENSE).
 
 Also: [CHANGELOG.md](CHANGELOG.md) · [ROADMAP.md](ROADMAP.md) ·
-[PAPER.md](PAPER.md) · [OLD_RESULTS.md](OLD_RESULTS.md).
+[PAPER.md](PAPER.md) · [OLD_RESULTS.md](docs/history/OLD_RESULTS.md).
