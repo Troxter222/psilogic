@@ -142,19 +142,23 @@ def story_sources(tmp_path):
 
 def test_story_splits_whole_stories_and_reject_leakage(tmp_path):
     extra = story_sources(tmp_path)
-    arrays, manifest = prepare_story_splits(extra, tmp_path / "cache")
+    cache = tmp_path / "cache"
+    arrays, manifest = prepare_story_splits(extra, cache)
     assert set(arrays) == {"train", "tuning", "test"}
     assert not set(manifest["heldout_line_indices"]["tuning"]) & set(
         manifest["heldout_line_indices"]["test"]
     )
-    repeated, again = prepare_story_splits(extra, tmp_path / "cache")
+    cache_mtimes = {path: path.stat().st_mtime_ns for path in cache.rglob("*.bin")}
+    assert len(cache_mtimes) == len(arrays)
+    repeated, again = prepare_story_splits(extra, cache)
     assert manifest == again
+    assert {path: path.stat().st_mtime_ns for path in cache_mtimes} == cache_mtimes
     for key in arrays:
         np.testing.assert_array_equal(arrays[key], repeated[key])
     with open(extra["train_jsonl"], "a") as stream:
         stream.write(json.dumps({"text": "heldout 0 " * 10}) + "\n")
     with pytest.raises(ValueError, match="duplicate"):
-        prepare_story_splits(extra, tmp_path / "cache")
+        prepare_story_splits(extra, cache)
 
 
 def test_json_cli_only_explicit_flags_override_and_roundtrip(tmp_path):

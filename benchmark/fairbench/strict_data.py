@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import torch
@@ -82,6 +83,37 @@ def _stories(path):
             yield line_number, key, row["text"].encode("utf-8") + b"\n\n"
 
 
+def _write_story_splits(root, train_jsonl, heldout, heldout_keys, tuning_keys):
+    counts = {"train": 0, "tuning": 0, "test": 0}
+    indices = {"tuning": [], "test": []}
+    with (root / "train.bin").open("wb") as stream:
+        for _, key, content in _stories(train_jsonl):
+            if key in heldout_keys:
+                raise ValueError("Exact story duplicate between train and held-out data.")
+            stream.write(content)
+            counts["train"] += 1
+    for split in indices:
+        with (root / f"{split}.bin").open("wb") as stream:
+            for line, key, content in heldout:
+                if (key in tuning_keys) == (split == "tuning"):
+                    stream.write(content)
+                    counts[split] += 1
+                    indices[split].append(line)
+    return counts, indices
+
+
+def _publish_cache_file(staged_path, path, expected_hash):
+    # Leave verified files in place so earlier callers can keep their memory maps.
+    if path.is_file() and file_sha256(path) == expected_hash:
+        return
+    try:
+        staged_path.replace(path)
+    except PermissionError:
+        # A concurrent caller may have published and opened the same file.
+        if not path.is_file() or file_sha256(path) != expected_hash:
+            raise
+
+
 def prepare_story_splits(extra, data_root):
     """Stream explicit JSONL exports; split official validation by whole story.
 
@@ -116,41 +148,35 @@ def prepare_story_splits(extra, data_root):
     ).hexdigest()
     root = Path(data_root) / "strict_bytes" / cache_key
     root.mkdir(parents=True, exist_ok=True)
-    counts = {"train": 0, "tuning": 0, "test": 0}
-    indices = {"tuning": [], "test": []}
-    # Always validate sources, rather than trusting an old cache's success flag.
-    with (root / "train.bin").open("wb") as stream:
-        for _, key, content in _stories(extra["train_jsonl"]):
-            if key in heldout_keys:
-                raise ValueError("Exact story duplicate between train and held-out data.")
-            stream.write(content)
-            counts["train"] += 1
-    for split in ("tuning", "test"):
-        with (root / f"{split}.bin").open("wb") as stream:
-            for line, key, content in heldout:
-                if (key in tuning_keys) == (split == "tuning"):
-                    stream.write(content)
-                    counts[split] += 1
-                    indices[split].append(line)
-    arrays = {}
-    output_hashes = {}
-    for split in counts:
-        path = root / f"{split}.bin"
-        if path.stat().st_size == 0:
-            raise ValueError(f"Empty {split} corpus.")
-        arrays[split] = np.memmap(path, mode="r", dtype=np.uint8)
-        output_hashes[split] = file_sha256(path)
-    manifest = dict(
-        source="user-declared TinyStories JSONL export",
-        revision=extra["dataset_revision"],
-        source_hashes=source_hashes,
-        output_hashes=output_hashes,
-        story_counts=counts,
-        heldout_line_indices=indices,
-        split_seed=int(extra.get("split_seed", 1729)),
-        duplicate_check="exact stripped-text SHA256; no near-duplicate claim",
-        tokenizer="UTF-8 bytes; vocab=256",
-        bytes={k: len(v) for k, v in arrays.items()},
-    )
-    (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    # Validate current sources before publishing any changes to the cache.
+    with TemporaryDirectory(dir=root) as temp_dir:
+        staging = Path(temp_dir)
+        counts, indices = _write_story_splits(
+            staging, extra["train_jsonl"], heldout, heldout_keys, tuning_keys
+        )
+        corpora = {split: root / f"{split}.bin" for split in counts}
+        staged_corpora = {split: staging / path.name for split, path in corpora.items()}
+        sizes = {split: path.stat().st_size for split, path in staged_corpora.items()}
+        for split, size in sizes.items():
+            if size == 0:
+                raise ValueError(f"Empty {split} corpus.")
+        output_hashes = {split: file_sha256(path) for split, path in staged_corpora.items()}
+        for split, path in staged_corpora.items():
+            _publish_cache_file(path, corpora[split], output_hashes[split])
+        manifest = dict(
+            source="user-declared TinyStories JSONL export",
+            revision=extra["dataset_revision"],
+            source_hashes=source_hashes,
+            output_hashes=output_hashes,
+            story_counts=counts,
+            heldout_line_indices=indices,
+            split_seed=int(extra.get("split_seed", 1729)),
+            duplicate_check="exact stripped-text SHA256; no near-duplicate claim",
+            tokenizer="UTF-8 bytes; vocab=256",
+            bytes=sizes,
+        )
+        manifest_path = staging / "manifest.json"
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+        _publish_cache_file(manifest_path, root / manifest_path.name, file_sha256(manifest_path))
+    arrays = {split: np.memmap(path, mode="r", dtype=np.uint8) for split, path in corpora.items()}
     return arrays, manifest
