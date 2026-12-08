@@ -1,0 +1,248 @@
+{
+  "primary": [
+    {
+      "arena": "nlp",
+      "metric": "val_loss",
+      "reference": "psilogic",
+      "baseline": "adamw",
+      "family": "primary",
+      "n_pairs": 3,
+      "planned_pairs": 3,
+      "complete_pairs": true,
+      "paired_seeds": [
+        0,
+        1,
+        2
+      ],
+      "mean_difference": -0.0022494738430271686,
+      "sd_difference": 0.0018984019824030752,
+      "cohens_dz": -1.1849302012315075,
+      "p_value": 0.1765610148922186,
+      "mean_difference_ci95_low": -0.0069653657995762345,
+      "mean_difference_ci95_high": 0.0024664181135218978,
+      "p_value_holm": 0.42388594267185886,
+      "significant_holm_p<0.05": false,
+      "inference": "exploratory; no equivalence claim"
+    },
+    {
+      "arena": "nlp",
+      "metric": "val_loss",
+      "reference": "psilogic",
+      "baseline": "psilogic_none",
+      "family": "primary",
+      "n_pairs": 3,
+      "planned_pairs": 3,
+      "complete_pairs": true,
+      "paired_seeds": [
+        0,
+        1,
+        2
+      ],
+      "mean_difference": -0.0034084301055915533,
+      "sd_difference": 0.0011494899216101327,
+      "cohens_dz": -2.9651674551589284,
+      "p_value": 0.03588406965839594,
+      "mean_difference_ci95_low": -0.0062639213691402145,
+      "mean_difference_ci95_high": -0.0005529388420428922,
+      "p_value_holm": 0.14353627863358376,
+      "significant_holm_p<0.05": false,
+      "inference": "exploratory; no equivalence claim"
+    },
+    {
+      "arena": "vit",
+      "metric": "val_acc",
+      "reference": "psilogic",
+      "baseline": "adamw",
+      "family": "primary",
+      "n_pairs": 3,
+      "planned_pairs": 3,
+      "complete_pairs": true,
+      "paired_seeds": [
+        0,
+        1,
+        2
+      ],
+      "mean_difference": 0.0048666666666666485,
+      "sd_difference": 0.003557152419187725,
+      "cohens_dz": 1.3681355458414546,
+      "p_value": 0.14129531422395294,
+      "mean_difference_ci95_low": -0.003969789804281498,
+      "mean_difference_ci95_high": 0.013703123137614796,
+      "p_value_holm": 0.42388594267185886,
+      "significant_holm_p<0.05": false,
+      "inference": "exploratory; no equivalence claim"
+    },
+    {
+      "arena": "vit",
+      "metric": "val_acc",
+      "reference": "psilogic",
+      "baseline": "psilogic_none",
+      "family": "primary",
+      "n_pairs": 3,
+      "planned_pairs": 3,
+      "complete_pairs": true,
+      "paired_seeds": [
+        0,
+        1,
+        2
+      ],
+      "mean_difference": 0.0032000000000000175,
+      "sd_difference": 0.009141115905621151,
+      "cohens_dz": 0.350066669434991,
+      "p_value": 0.6059479837530445,
+      "mean_difference_ci95_low": -0.019507790748634252,
+      "mean_difference_ci95_high": 0.02590779074863429,
+      "p_value_holm": 0.6059479837530445,
+      "significant_holm_p<0.05": false,
+      "inference": "exploratory; no equivalence claim"
+    }
+  ],
+  "trust_controls": [
+    {
+      "arena": "nlp",
+      "metric": "val_loss",
+      "reference": "psilogic",
+      "baseline": "psilogic_constant",
+      "family": "trust_controls",
+      "n_pairs": 3,
+      "planned_pairs": 3,
+      "complete_pairs": true,
+      "paired_seeds": [
+        0,
+        1,
+        2
+      ],
+      "mean_difference": -0.005434461910204136,
+      "sd_difference": 0.006023406678796803,
+      "cohens_dz": -0.9022239739073519,
+      "p_value": 0.2585454655917775,
+      "mean_difference_ci95_low": -0.020397433594212082,
+      "mean_difference_ci95_high": 0.009528509773803808,
+      "p_value_holm": 1.0,
+      "significant_holm_p<0.05": false,
+      "inference": "exploratory; no equivalence claim"
+    },
+    {
+      "arena": "nlp",
+      "metric": "val_loss",
+      "reference": "psilogic",
+      "baseline": "psilogic_delayed",
+      "family": "trust_controls",
+      "n_pairs": 3,
+      "planned_pairs": 3,
+      "complete_pairs": true,
+      "paired_seeds": [
+        0,
+        1,
+        2
+      ],
+      "mean_difference": -0.0007562928038225373,
+      "sd_difference": 0.003769006253816537,
+      "cohens_dz": -0.20066106365748448,
+      "p_value": 0.761342858712008,
+      "mean_difference_ci95_low": -0.010119023374751034,
+      "mean_difference_ci95_high": 0.00860643776710596,
+      "p_value_holm": 1.0,
+      "significant_holm_p<0.05": false,
+      "inference": "exploratory; no equivalence claim"
+    },
+    {
+      "arena": "vit",
+      "metric": "val_acc",
+      "reference": "psilogic",
+      "baseline": "psilogic_constant",
+      "family": "trust_controls",
+      "n_pairs": 3,
+      "planned_pairs": 3,
+      "complete_pairs": true,
+      "paired_seeds": [
+        0,
+        1,
+        2
+      ],
+      "mean_difference": 0.002400000000000032,
+      "sd_difference": 0.0031749015732775157,
+      "cohens_dz": 0.7559289460184628,
+      "p_value": 0.32063377951323846,
+      "mean_difference_ci95_low": -0.005486892729274098,
+      "mean_difference_ci95_high": 0.010286892729274162,
+      "p_value_holm": 1.0,
+      "significant_holm_p<0.05": false,
+      "inference": "exploratory; no equivalence claim"
+    },
+    {
+      "arena": "vit",
+      "metric": "val_acc",
+      "reference": "psilogic",
+      "baseline": "psilogic_delayed",
+      "family": "trust_controls",
+      "n_pairs": 3,
+      "planned_pairs": 3,
+      "complete_pairs": true,
+      "paired_seeds": [
+        0,
+        1,
+        2
+      ],
+      "mean_difference": 0.0029333333333333433,
+      "sd_difference": 0.008617037387254022,
+      "cohens_dz": 0.34041088619067766,
+      "p_value": 0.6151881510473123,
+      "mean_difference_ci95_low": -0.018472574203906904,
+      "mean_difference_ci95_high": 0.02433924087057359,
+      "p_value_holm": 1.0,
+      "significant_holm_p<0.05": false,
+      "inference": "exploratory; no equivalence claim"
+    }
+  ],
+  "secondary": [
+    {
+      "arena": "nlp",
+      "metric": "val_loss",
+      "reference": "psilogic",
+      "baseline": "lion",
+      "family": "secondary",
+      "n_pairs": 3,
+      "planned_pairs": 3,
+      "complete_pairs": true,
+      "paired_seeds": [
+        0,
+        1,
+        2
+      ],
+      "mean_difference": -0.11550142749615999,
+      "sd_difference": 0.001552401308120308,
+      "cohens_dz": -74.40178444323294,
+      "p_value": 6.021058083478179e-05,
+      "mean_difference_ci95_low": -0.1193578061294322,
+      "mean_difference_ci95_high": -0.11164504886288779,
+      "p_value_holm": 0.00012042116166956358,
+      "significant_holm_p<0.05": true,
+      "inference": "exploratory; no equivalence claim"
+    },
+    {
+      "arena": "vit",
+      "metric": "val_acc",
+      "reference": "psilogic",
+      "baseline": "lion",
+      "family": "secondary",
+      "n_pairs": 3,
+      "planned_pairs": 3,
+      "complete_pairs": true,
+      "paired_seeds": [
+        0,
+        1,
+        2
+      ],
+      "mean_difference": -0.014133333333333295,
+      "sd_difference": 0.005991104516976231,
+      "cohens_dz": -2.3590530416028406,
+      "p_value": 0.055001705217438406,
+      "mean_difference_ci95_low": -0.029016061998991694,
+      "mean_difference_ci95_high": 0.0007493953323251049,
+      "p_value_holm": 0.055001705217438406,
+      "significant_holm_p<0.05": false,
+      "inference": "exploratory; no equivalence claim"
+    }
+  ]
+}

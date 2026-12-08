@@ -1,0 +1,122 @@
+[
+  {
+    "shard": "nlp_psilogic",
+    "arenas": [
+      "nlp"
+    ],
+    "optimizers": [
+      "psilogic"
+    ],
+    "failure": null
+  },
+  {
+    "shard": "vit_psilogic",
+    "arenas": [
+      "vit"
+    ],
+    "optimizers": [
+      "psilogic"
+    ],
+    "failure": null
+  },
+  {
+    "shard": "nlp_adamw",
+    "arenas": [
+      "nlp"
+    ],
+    "optimizers": [
+      "adamw"
+    ],
+    "failure": null
+  },
+  {
+    "shard": "vit_adamw",
+    "arenas": [
+      "vit"
+    ],
+    "optimizers": [
+      "adamw"
+    ],
+    "failure": null
+  },
+  {
+    "shard": "nlp_psilogic_none",
+    "arenas": [
+      "nlp"
+    ],
+    "optimizers": [
+      "psilogic_none"
+    ],
+    "failure": null
+  },
+  {
+    "shard": "vit_psilogic_none",
+    "arenas": [
+      "vit"
+    ],
+    "optimizers": [
+      "psilogic_none"
+    ],
+    "failure": null
+  },
+  {
+    "shard": "nlp_psilogic_constant",
+    "arenas": [
+      "nlp"
+    ],
+    "optimizers": [
+      "psilogic_constant"
+    ],
+    "failure": null
+  },
+  {
+    "shard": "vit_psilogic_constant",
+    "arenas": [
+      "vit"
+    ],
+    "optimizers": [
+      "psilogic_constant"
+    ],
+    "failure": null
+  },
+  {
+    "shard": "nlp_psilogic_delayed",
+    "arenas": [
+      "nlp"
+    ],
+    "optimizers": [
+      "psilogic_delayed"
+    ],
+    "failure": null
+  },
+  {
+    "shard": "vit_psilogic_delayed",
+    "arenas": [
+      "vit"
+    ],
+    "optimizers": [
+      "psilogic_delayed"
+    ],
+    "failure": null
+  },
+  {
+    "shard": "nlp_lion",
+    "arenas": [
+      "nlp"
+    ],
+    "optimizers": [
+      "lion"
+    ],
+    "failure": null
+  },
+  {
+    "shard": "vit_lion",
+    "arenas": [
+      "vit"
+    ],
+    "optimizers": [
+      "lion"
+    ],
+    "failure": null
+  }
+]

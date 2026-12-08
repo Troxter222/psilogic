@@ -1,6 +1,6 @@
 # ΨLogic roadmap
 
-Updated 2026-11-06. Current software version: v0.6.0, alpha.
+Updated 2026-12-07. Current software version: v0.6.0, alpha.
 
 The next milestone is a reproducible answer to whether the implemented
 cancellation detector adds useful information beyond learning-rate tuning.
@@ -22,8 +22,17 @@ do not isolate a kernel-fusion effect. Missing diffusion outcomes remain missing
 
 The old June quality gates are historical observations, not passed gates for
 the current implementation. A nonsignificant difference is not an equivalence
-result. No new real-data training result is claimed by the implementation work
-below.
+result.
+
+**Strict real-data result (2026-12-07): negative.** A pre-registered
+10-seed TinyStories confirmation found no effect of the detector against
+tuned AdamW (Δ test loss +0.0007, Holm p=0.78) or same-arithmetic gamma=0
+(Δ −0.0001, p=0.91). Constant trust 0.99 beat the detector on 10/10 seeds
+(p=0.0006). The 3-seed NLP+ViT pilot showed no significant
+Adam-family difference either. A follow-up screen showed that win is a plain
+LR effect and found no benefit from two revised detectors
+([SCREEN2_2026-12-08.md](research/real_data/SCREEN2_2026-12-08.md)). See
+[REAL_DATA_PILOT_2026-12-07.md](research/real_data/REAL_DATA_PILOT_2026-12-07.md).
 
 ## Milestones in order
 
@@ -32,8 +41,8 @@ below.
 | 1. Strict experiment harness | Fixed architectures, separate tuning/test, full-corpus sampling, resolved configs and source snapshots | Implemented for NLP and ViT; 46 focused checks and synthetic end-to-end smoke passed |
 | 2. Mechanism controls | Same-arithmetic gamma=0, constant trust, actual detector, delayed trust; component ablations | Implemented as scalar research variants outside the public optimizer API |
 | 3. CPU mechanism pilot | Real detector on separately defined noise/stress cases, independent trajectories and offline matched-state diagnostics | Completed exploratory CPU pilot: 420 tuning + 210 evaluation runs; results under `research/mechanism/` |
-| 4. Real-data pilot | One NLP and one ViT recipe, healthy tuned baselines, all seeds/failures/curves, measured cost and variance | Config templates ready; strict real-data pilot not yet executed |
-| 5. Confirmation | Freeze primary metric, useful effect, search budget, seeds and comparison families before execution | Pending pilot; no test-set tuning |
+| 4. Real-data pilot | One NLP and one ViT recipe, healthy tuned baselines, all seeds/failures/curves, measured cost and variance | Done 2026-12-07: 156 runs, no failures, no boundary LRs; no significant Adam-family difference ([report](research/real_data/REAL_DATA_PILOT_2026-12-07.md)) |
+| 5. Confirmation | Freeze primary metric, useful effect, search budget, seeds and comparison families before execution | Done for NLP 2026-12-07: frozen plan, seeds 100–109, 40 runs; detector shows no benefit, constant trust is better (negative result) |
 | 6. Detector theory | New rigorous result for the real detector with explicit assumptions and checks | Assigned through [GPT-6 Astra agent prompt](research/prompts/GPT6_ASTRA_THEORY.md); not performed by the implementation agent |
 | 7. Scale and external replication | Broader models/tasks after a demonstrated mechanism or useful practical effect | Deferred |
 
@@ -44,20 +53,22 @@ production fused performance.
 
 ## Immediate work
 
-1. Run the CPU pilot and review both favorable and unfavorable cases. Expand
-   any winning LR at a search-grid boundary before confirmatory claims.
-2. Prepare complete TinyStories JSONL exports with a recorded revision; the
-   old token cache cannot reconstruct story-level split provenance. Strict NLP
-   rejects train/held-out exact duplicates and missing source information.
-3. Run the real-data pilot from the documented configs, recording actual GPU
-   memory/time before allocating a larger budget. Pilot runs keep
-   `evaluate_test=false`; use tuning curves to make protocol decisions.
-4. Freeze a confirmation config, use new seeds, and explicitly set
-   `evaluate_test=true`. Test is evaluated once at the final checkpoint, never
-   during LR search or for checkpoint selection.
-5. Judge the detector against both standard AdamW and same-arithmetic
-   `psilogic_none`. Constant and delayed trust diagnose signal timing;
-   component ablations retain their original half weights.
+Steps 1–5 of the previous plan (CPU pilot, TinyStories export, real-data
+pilot, frozen confirmation, comparison against AdamW and `psilogic_none`)
+are complete; see the [real-data report](research/real_data/REAL_DATA_PILOT_2026-12-07.md).
+The current detector did not beat tuned step scaling, so:
+
+1. Document the negative result in the paper and README as a limitation of
+   the current detector. Do not claim a quality or speed advantage.
+2. Done 2026-12-08 ([screen 2](research/real_data/SCREEN2_2026-12-08.md)):
+   constant trust's win is a pure LR effect; AdamW at 2.4e-3 beats every
+   method at 3e-3. Two revised detectors (two-sided centered trust, gradient
+   spike guard) gave no benefit, and no method rescued training at 2x LR.
+3. Stop GPU spending on trust-scaling variants of this detector. A revised
+   method is separately named, and its gate is a pre-registered win over
+   AdamW tuned on a fine LR grid (and over constant trust).
+4. Untested regimes that would need new evidence: longer training, larger
+   models and low precision.
 
 [Strict-mode instructions](benchmark/STRICT_PROTOCOL.md) include exact commands
 and artifact definitions. The default protocol compares quality at a fixed

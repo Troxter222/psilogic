@@ -1,0 +1,42 @@
+[
+  {
+    "shard": "nlp_adamw",
+    "arenas": [
+      "nlp"
+    ],
+    "optimizers": [
+      "adamw"
+    ],
+    "failure": null
+  },
+  {
+    "shard": "nlp_psilogic_constant",
+    "arenas": [
+      "nlp"
+    ],
+    "optimizers": [
+      "psilogic_constant"
+    ],
+    "failure": null
+  },
+  {
+    "shard": "nlp_psilogic_none",
+    "arenas": [
+      "nlp"
+    ],
+    "optimizers": [
+      "psilogic_none"
+    ],
+    "failure": null
+  },
+  {
+    "shard": "nlp_psilogic",
+    "arenas": [
+      "nlp"
+    ],
+    "optimizers": [
+      "psilogic"
+    ],
+    "failure": null
+  }
+]

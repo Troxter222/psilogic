@@ -1,0 +1,10 @@
+{
+  "repo": "roneneldan/TinyStories",
+  "revision": "f54c09fd23315a6f9c86f9dc80f725de7d8f9c64",
+  "duplicate_rule": "train stories whose stripped-text SHA256 matches any validation story are removed from train; validation is unchanged",
+  "validation_written": 21990,
+  "validation_empty_skipped": 0,
+  "train_written": 2112888,
+  "train_empty_skipped": 230,
+  "train_removed_exact_validation_duplicates": 6601
+}

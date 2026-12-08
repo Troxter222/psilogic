@@ -1,0 +1,100 @@
+{
+  "primary": [
+    {
+      "arena": "nlp",
+      "metric": "test_loss",
+      "reference": "psilogic",
+      "baseline": "adamw",
+      "family": "primary",
+      "n_pairs": 10,
+      "planned_pairs": 10,
+      "complete_pairs": true,
+      "paired_seeds": [
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        108,
+        109
+      ],
+      "mean_difference": 0.000662949769725174,
+      "sd_difference": 0.002330391976368539,
+      "cohens_dz": 0.2844799400477905,
+      "p_value": 0.3917648103521383,
+      "mean_difference_ci95_low": -0.0010041122241886864,
+      "mean_difference_ci95_high": 0.0023300117636390343,
+      "p_value_holm": 0.7835296207042766,
+      "significant_holm_p<0.05": false,
+      "inference": "exploratory; no equivalence claim"
+    },
+    {
+      "arena": "nlp",
+      "metric": "test_loss",
+      "reference": "psilogic",
+      "baseline": "psilogic_none",
+      "family": "primary",
+      "n_pairs": 10,
+      "planned_pairs": 10,
+      "complete_pairs": true,
+      "paired_seeds": [
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        108,
+        109
+      ],
+      "mean_difference": -0.00012717670615411958,
+      "sd_difference": 0.0036573036954585412,
+      "cohens_dz": -0.03477335128390933,
+      "p_value": 0.9148516736232171,
+      "mean_difference_ci95_low": -0.0027434541619324195,
+      "mean_difference_ci95_high": 0.00248910074962418,
+      "p_value_holm": 0.9148516736232171,
+      "significant_holm_p<0.05": false,
+      "inference": "exploratory; no equivalence claim"
+    }
+  ],
+  "trust_controls": [
+    {
+      "arena": "nlp",
+      "metric": "test_loss",
+      "reference": "psilogic",
+      "baseline": "psilogic_constant",
+      "family": "trust_controls",
+      "n_pairs": 10,
+      "planned_pairs": 10,
+      "complete_pairs": true,
+      "paired_seeds": [
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        108,
+        109
+      ],
+      "mean_difference": 0.0023237574588916288,
+      "sd_difference": 0.0014147083454413443,
+      "cohens_dz": 1.642569980151414,
+      "p_value": 0.0005683987136473502,
+      "mean_difference_ci95_low": 0.0013117360740458304,
+      "mean_difference_ci95_high": 0.0033357788437374273,
+      "p_value_holm": 0.0005683987136473502,
+      "significant_holm_p<0.05": true,
+      "inference": "exploratory; no equivalence claim"
+    }
+  ],
+  "secondary": []
+}

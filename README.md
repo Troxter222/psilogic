@@ -360,6 +360,11 @@ The active [research direction](research/RESEARCH_DIRECTION.md) and
 before scaling. A separate [GPT-6 Astra agent task](research/prompts/GPT6_ASTRA_THEORY.md)
 covers the next theoretical investigation; no new detector theorem is claimed.
 
+The [strict real-data pilot and confirmation](research/real_data/REAL_DATA_PILOT_2026-12-07.md)
+(TinyStories GPT and CIFAR-100 ViT, pre-registered 10-seed NLP confirmation)
+found no benefit of the detector over tuned AdamW or over the same optimizer
+with the detector disabled; a constant 0.99 trust was better.
+
 The [convergence notes](research/convergence/README.md) include the assumptions,
 proofs, counterexamples and exact scope of the Lean checks. The main result
 covers an Adam configuration with decay and preprocessing disabled, bounded
