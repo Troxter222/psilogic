@@ -307,3 +307,37 @@ def test_strict_native_adamw_forces_single_tensor_backend():
     param = torch.nn.Parameter(torch.ones(2))
     optimizer = build_optimizer("adamw", [param], lr=0.001, strict=True, use_foreach=True)
     assert optimizer.param_groups[0]["foreach"] is False
+
+
+def test_centered_trust_is_two_sided_and_near_one_on_average():
+    param, optimizer = make_control("centered", chaos_warmup=1)
+    torch.manual_seed(0)
+    trusts = []
+    for _ in range(300):
+        param.grad = torch.randn(2)
+        optimizer.step()
+        trusts.append(float(optimizer.state[param]["applied_trust"]))
+    late = trusts[50:]
+    assert min(late) < 1 < max(late)
+    assert all(0.9 - 1e-6 <= t <= 1.1 + 1e-6 for t in trusts)
+    assert sum(late) / len(late) == pytest.approx(1.0, abs=0.02)
+
+
+def test_spikeguard_clips_a_spike_before_the_moments_and_never_damps():
+    from benchmark.fairbench.research_optimizers import SPIKE_TAU, SPIKE_WARMUP
+
+    param, optimizer = make_control("spikeguard")
+    for _ in range(SPIKE_WARMUP + 5):
+        param.grad = torch.tensor([1.0, -1.0])
+        optimizer.step()
+        assert float(optimizer.state[param]["applied_trust"]) == 1
+    state = optimizer.state[param]
+    m_before = state["m"].clone()
+    param.grad = torch.tensor([100.0, -100.0])
+    optimizer.step()
+    assert float(state["research_cap_hit"]) == 1
+    clipped_grad = torch.tensor([1.0, -1.0]) * SPIKE_TAU
+    torch.testing.assert_close(
+        state["m"], 0.9 * m_before + 0.1 * clipped_grad, rtol=1e-4, atol=1e-5
+    )
+    assert optimizer.param_groups[0]["gamma"] == 0

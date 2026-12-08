@@ -21,6 +21,8 @@ RESEARCH_OPTIMIZERS: tuple[str, ...] = (
     "psilogic_delayed",
     "psilogic_norm_only",
     "psilogic_disagree_only",
+    "psilogic_centered",
+    "psilogic_spikeguard",
 )
 ARENAS: tuple[str, ...] = ("nlp", "vit", "resnet", "diffusion")
 
