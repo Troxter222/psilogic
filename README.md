@@ -1,5 +1,14 @@
 # ΨLogic
 
+> **Research artifact — negative result.** A pre-registered strict evaluation
+> (10-seed TinyStories confirmation plus follow-up screens) found **no benefit
+> over AdamW with a tuned learning rate**. After warmup the detector's trust is
+> a near-constant ~0.98, so ΨLogic behaves like AdamW with a ~2% smaller LR.
+> The package works and is tested, but we do not recommend it as an AdamW
+> replacement. See the [real-data report](research/real_data/REAL_DATA_PILOT_2026-12-07.md),
+> the [follow-up screen](research/real_data/SCREEN2_2026-12-08.md) and Section 7
+> of [the paper](PAPER.md).
+
 PyTorch optimizer that scales Adam updates using gradient-norm statistics and
 gradient-momentum disagreement. It uses the standard PyTorch optimizer interface.
 
@@ -71,17 +80,15 @@ For task defaults use `PsiLogicNLP` / `PsiLogicGPT` / `PsiLogicViT` /
 Tested with: AMP / bf16, DDP, grad accumulation, `torch.compile`, foreach +
 fused CUDA. FSDP / DeepSpeed are experimental.
 
-**Evidence:** the audited saved runs do not establish a general quality
-advantage over AdamW. In the later snapshot NLP/ResNet differences are
-inconclusive and ViT is worse. Full-run H100 wall-time ratios are 1.02–1.10×;
-a separate optimizer-only microbenchmark is 2.27×. See [PAPER.md](PAPER.md)
-for paired tests, multiple-comparison correction and provenance limits.
-
-**Next milestone:** verify the detector against tuned AdamW, same-arithmetic
-cancellation=0, and constant/delayed trust. The opt-in
-[strict research protocol](benchmark/STRICT_PROTOCOL.md) implements separate
-tuning/test splits, fixed models, full-corpus NLP sampling and resolved run
-records. It supports NLP/ViT; its research variants use scalar kernels.
+**Evidence:** under the [strict protocol](benchmark/STRICT_PROTOCOL.md)
+(separate tuning/test seeds, frozen plans, mechanism controls) the detector
+showed no effect against tuned AdamW (test-loss Δ +0.0007, Holm p=0.78) or
+against the same arithmetic with cancellation off (Δ −0.0001, p=0.91). A
+constant trust of 0.99 beat it on 10/10 seeds, and a finer LR grid showed that
+this is a plain learning-rate effect. Two revised detectors (two-sided
+centered trust, gradient spike guard) also gave no benefit. The older saved
+H100 snapshots show no consistent quality advantage and a 1.02–1.10×
+wall-time cost. Details: [PAPER.md](PAPER.md), Section 7.
 
 ## How it works
 
@@ -154,6 +161,25 @@ any configured weight decay. Full writeup:
 | `use_fused_cuda` | Triton fused step if CUDA+Triton present |
 
 ## Benchmarks
+
+### Strict real-data evaluation (Dec 2026, RTX 4090)
+
+GPT 8×512 on TinyStories, 2000 steps, pre-registered 10-seed confirmation
+(seeds 100–109), test loss at the final checkpoint, all methods at the
+pilot-selected LR 3e-3.
+
+| Method | Test loss ↓ | Δ vs ΨLogic | Holm p |
+|:-------|------------:|:------------|-------:|
+| Constant trust 0.99 | **0.6113 ± 0.0019** | better on 10/10 seeds | 0.0006 |
+| AdamW | 0.6130 ± 0.0023 | ΨLogic +0.0007 | 0.78 |
+| ΨLogic | 0.6136 ± 0.0023 | — | — |
+| ΨLogic, cancellation off | 0.6138 ± 0.0033 | ΨLogic −0.0001 | 0.91 |
+
+In the follow-up screen, AdamW at LR 2.4e-3 beat AdamW, constant trust and
+both revised detectors run at 3e-3.
+Tables, per-run CSVs and plans: [`research/real_data/`](research/real_data/).
+
+### Saved H100 snapshots (historical)
 
 Two saved H100 snapshots. The June table is the reference; September is a
 partial run labeled as a fusion evaluation. Different software, selected LRs

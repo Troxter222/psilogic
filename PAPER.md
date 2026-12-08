@@ -9,13 +9,15 @@ https://github.com/Troxter222/psilogic
 
 **Article DOI:** https://doi.org/10.48550/arXiv.2607.16268.
 
-Local revision of the original preprint: implementation and empirical audit, revised 15 October 2026. Audited software version: 0.6.0.
+Revision 2, 8 December 2026: implementation and empirical audit (first revised 15 October 2026), plus a pre-registered strict real-data evaluation (Section 7). Audited software version: 0.6.0.
 
 ## Abstract
 
 PsiLogic multiplies an Adam-style update by a bounded, tensor-specific trust factor. The factor combines changes in a normalized gradient norm with disagreement between the current gradient and previous momentum. We state the equations implemented in the current source, including preprocessing, bias correction, epsilon placement, warmup, and optional update modes. Here, “chaos” names a gradient statistic; it is not a claim about mathematical chaos or a direct measurement of training instability.
 
-We reassess two saved H100 benchmark snapshots. The four-task reference snapshot favors PsiLogic in mean NLP perplexity and ViT accuracy. The later partial snapshot gives a different picture: NLP perplexity is 8.15 ± 0.16 for PsiLogic and 8.20 ± 0.20 for AdamW; ViT accuracy is 26.72 ± 0.67% and 28.25 ± 0.47%; ResNet accuracy is 22.08 ± 0.23% and 22.14 ± 0.52%. Recorded run wall time in the later snapshot is 1.099×, 1.024×, and 1.038× AdamW, respectively. No later diffusion outcome is available. These are run-time ratios; a separate saved optimizer-only microbenchmark reports a fused-step ratio of 2.27× AdamW. The snapshots use different software versions and selected learning rates, so their difference does not isolate kernel fusion. We report seed-paired tests with an explicit Holm correction and retain the older results separately. No new training was performed for this revision. The evidence supports modest full-run overhead in the later workloads, but does not establish a general quality advantage over AdamW or validate every historical outcome for the current implementation.
+We then evaluate the detector under a strict protocol with separate tuning and evaluation seeds, mechanism controls and a pre-registered confirmation. On a GPT language model trained on TinyStories and a ViT on CIFAR-100, a three-seed pilot showed no significant difference among Adam-family methods. A frozen ten-seed NLP confirmation on fresh seeds found no effect against tuned AdamW (test-loss difference +0.0007, Holm p = 0.78) or against the same arithmetic with the detector disabled (−0.0001, p = 0.91). A constant trust of 0.99 beat the detector on all ten seeds (p = 0.0006). Step logs explain why: after warmup the detector's trust stays at 0.9805 ± 0.001, flat over time and uncorrelated with loss jumps, so it acts as a constant 2% step reduction. A follow-up screen showed that the constant-trust win is a plain learning-rate effect: AdamW at a 20% lower learning rate beat AdamW, constant trust and both revised detectors run at the coarse-grid optimum. Two revised detectors, a mean-neutral two-sided trust and a per-tensor gradient-spike guard, gave no benefit, and no method stabilized training at twice the tuned learning rate.
+
+We also reassess two saved H100 benchmark snapshots from the original preprint. They do not establish a quality advantage either; later runs cost 1.02–1.10× AdamW wall time. We conclude that, in the tested settings, the PsiLogic detector reduces to step-size scaling and offers no benefit over AdamW with a well-tuned learning rate. We report this as a negative result and release the protocol, configurations, per-run results and analysis code.
 
 ## 1. Motivation and scope
 
@@ -23,7 +25,7 @@ Adam already adapts its update through running gradient moments [2]. PsiLogic as
 
 This motivation does not establish better training. A gradient opposing momentum may contain useful information, and damping it may slow progress. A sudden norm increase may also be meaningful rather than harmful. We treat the detector as a heuristic rather than calling it a reliable measure of confusion or convergence.
 
-This manuscript revises the original PsiLogic preprint [1], first submitted to arXiv on 5 July 2026. The arXiv paper is the primary scholarly reference for PsiLogic. This local revision makes the current update explicit and reports what the saved measurements support, including unfavorable outcomes. These are distinct evidence: run metadata does not identify exact training commits or serialize every resolved optimizer setting. Equations describe the audited source; tables describe named CSV snapshots. We cannot certify that an archived run executed every equation of today's implementation.
+This manuscript revises the original PsiLogic preprint [1], first submitted to arXiv on 5 July 2026. The arXiv paper is the primary scholarly reference for PsiLogic. This revision makes the current update explicit, reports what the saved measurements support, including unfavorable outcomes, and adds a strict, pre-registered real-data evaluation (Section 7) that supersedes the saved snapshots as evidence about the detector. These are distinct evidence: run metadata does not identify exact training commits or serialize every resolved optimizer setting. Equations describe the audited source; tables describe named CSV snapshots. We cannot certify that an archived run executed every equation of today's implementation.
 
 ## 2. Relation to existing optimizers
 
@@ -342,19 +344,81 @@ Reference ratios are about 1.20×, 1.79×, 1.42×, and 1.77× for NLP, ViT, ResN
 
 ![Historical reference validation curves regenerated from steps.csv. Lines show means and bands sample SD across three seeds at recorded steps. NLP and diffusion axes are logarithmic. These are not later curves or new training measurements of current source.](arxiv/figures/reference_learning_curves.png)
 
-## 7. Discussion and limitations
+## 7. Strict real-data evaluation
 
-The clearest engineering observation is smaller relative full-run overhead in the later snapshot. This coexists with a 2.27-fold optimizer-step cost in the separate saved microbenchmark; the two measurements answer different questions. Quality is less consistent: the older NLP and ViT advantages are not both present later. Software, selected rates, unrecorded architecture/configuration details, and possible implementation changes remain candidate explanations. Measurements do not isolate these factors or separate cancellation from preprocessing and presets.
+This section reports new training runs with the current source. Unlike Sections 5 and 6, every run records its source revision, resolved configuration, data revision and per-step detector statistics, and the confirmation plan was frozen before execution. All runs, configurations, freeze hashes and analysis scripts are in the repository under research/real_data and benchmark/configs.
 
-Other exploratory NLP follow-ups and older experiments exist. We do not pool them because their settings differ. This is a retrospective report in a project with multiple experiments, not preregistered confirmation. Unit tests establish software properties under tested conditions, not better generalization.
+### 7.1 Protocol
 
-Evidence is limited to three seeds per combination, small models, and short configured budgets. There is no later diffusion outcome, later step history, matched time-to-quality analysis, external replication established by these artifacts, or convergence proof. Exact training commits, resolved settings, and backend traces are absent. Validation used for LR selection is not an untouched test set. Equal LR candidate counts do not equalize all search effort.
+NLP: a GPT with 8 layers, width 512, 8 heads and context 512, trained on TinyStories (Hugging Face revision f54c09fd) for 2000 steps at batch 64 with 500 warmup steps, BF16, global gradient clipping at 1 and no weight decay. Train stories whose text exactly matches a validation story were removed (6601 of about 2.1 million). Vision: timm vit_tiny_patch16_224 on CIFAR-100 at 224 px, batch 128, up to 30 epochs. Each optimizer ran on its own RTX 4090; seeds fix initial weights and data order, so runs pair exactly by seed across machines. Wall time is not compared across machines.
 
-The detector measures relative norm changes and disagreement, not curvature, noise variance, or proof a step is harmful. Its baseline sigmoid value allows damping under steady gradients. Small gradients do not guarantee zero damping. Secondary decay is separate, and epsilon placement makes the zero-cancellation limit different from standard AdamW.
+Methods are AdamW; PsiLogic with its detector; the same arithmetic with cancellation disabled (gamma = 0); a constant trust of 0.99; trust delayed by one step; and Lion. With weight decay 0, a constant trust of 0.99 is exactly a 1% smaller learning rate. Each method selected its learning rate from the grid 1e-4 to 1e-2 in about 3× steps (Lion 1e-5 to 1e-3) on tuning seeds 3 and 4; evaluation seeds were 0–2. Differences are paired by seed, with two-sided t-tests and Holm correction within declared comparison families.
 
-A controlled follow-up should pin code, architecture, data processing, effective batch, precision, and environment; record resolved arguments and backend; compare execution paths under matching settings; and repeat all four tasks with more seeds. Ablations should separately disable cancellation, preprocessing, and secondary decay. Fixed-step quality and time to a prespecified target should both be reported, including unsuccessful runs. These are proposed experiments, not completed evidence.
+### 7.2 Pilot
 
-## 8. Reproducing this revision
+All 156 pilot runs completed; no selected learning rate lay on a grid boundary. All Adam-family methods selected 3e-3 for NLP and 3e-4 for ViT.
+
+Table 10. Strict pilot, mean ± sample SD over seeds 0–2. NLP is validation loss (lower is better); ViT is validation accuracy (higher is better).
+
+| Method | NLP val loss | ViT val accuracy |
+| --- | --- | --- |
+| PsiLogic | **0.6142 ± 0.0033** | 0.5302 ± 0.0053 |
+| Delayed trust | 0.6150 ± 0.0006 | 0.5273 ± 0.0038 |
+| AdamW | 0.6164 ± 0.0018 | 0.5253 ± 0.0069 |
+| Cancellation off | 0.6176 ± 0.0043 | 0.5270 ± 0.0047 |
+| Constant trust 0.99 | 0.6196 ± 0.0092 | 0.5278 ± 0.0065 |
+| Lion | 0.7297 ± 0.0020 | **0.5443 ± 0.0081** |
+
+No comparison between PsiLogic and an Adam-family baseline was significant after Holm correction (smallest adjusted p = 0.14). PsiLogic led AdamW and the cancellation-off control on all three NLP seeds, which motivated the confirmation. Lion was best on ViT and worst on NLP.
+
+### 7.3 Pre-registered NLP confirmation
+
+The plan fixed the primary metric (test loss at the final checkpoint, evaluated once per run), the primary family (PsiLogic against AdamW and against cancellation off), the control (PsiLogic against constant trust), the learning rate (3e-3 for all methods, from the pilot) and ten new seeds (100–109). All 40 runs completed.
+
+Table 11. Pre-registered confirmation, test loss, mean ± sample SD over ten seeds, and paired differences (PsiLogic minus baseline).
+
+| Comparison | Baseline test loss | Difference | 95% CI | Holm p | PsiLogic better |
+| --- | --- | --- | --- | --- | --- |
+| PsiLogic vs AdamW | 0.6130 ± 0.0023 | +0.0007 | [−0.0010, +0.0023] | 0.78 | 3 of 10 |
+| PsiLogic vs cancellation off | 0.6138 ± 0.0033 | −0.0001 | [−0.0027, +0.0025] | 0.91 | 6 of 10 |
+| PsiLogic vs constant trust | 0.6113 ± 0.0019 | +0.0023 | [+0.0013, +0.0033] | 0.0006 | 0 of 10 |
+
+PsiLogic's own test loss was 0.6136 ± 0.0023. The pilot direction did not replicate. The intervals are about as wide as the pilot effect, so an effect of that size would likely have been detected. No equivalence margin was pre-registered, so we do not claim equivalence. The only significant result favors constant trust over the detector.
+
+### 7.4 What the detector does
+
+The runs log trust per step. After the detector warmup (step 500), PsiLogic's mean trust is 0.9805 with a standard deviation over time of about 0.001, in both NLP and ViT and on every seed. Across tensors, the 10th to 90th percentile range is 0.979–0.982. In the six runs inspected for this (three NLP confirmation seeds and three ViT pilot seeds), the correlation between trust and step-to-step changes in training loss lies between −0.08 and 0.13. The fast-to-slow gradient-norm ratio stays at about 1.00. The signal therefore comes from a steady floor of gradient–momentum disagreement that is present in ordinary stochastic training, not from events. In these runs the detector acts as a constant 2% step reduction that switches on after warmup.
+
+### 7.5 Follow-up screen
+
+A second frozen plan tested three questions on new seeds 200–204, with validation loss as the metric: whether the constant-trust win is a learning-rate effect; whether two revised detectors help; and whether any method stabilizes training at twice the tuned learning rate. The revised detectors were fixed in advance. The first is a centered trust, clip(1 − 0.05 z, 0.9, 1.1), where z is the detector signal standardized against its own running mean and variance. Its average is about 1, so any benefit would have to come from the timing of the signal rather than from a smaller step. The second is a spike guard with no damping: a tensor gradient whose norm exceeds three times its running norm is rescaled before it enters the moments, which is related to spike-aware Adam variants [7]. All 60 runs completed.
+
+Table 12. Follow-up screen, validation loss, mean ± sample SD over seeds 200–204.
+
+| Learning rate | AdamW | Constant trust | Centered trust | Spike guard | PsiLogic |
+| --- | --- | --- | --- | --- | --- |
+| 0.0024 | **0.6093 ± 0.0024** | | | | |
+| 0.0027 | 0.6131 ± 0.0043 | | | | |
+| 0.00297 | 0.6152 ± 0.0035 | | | | |
+| 0.003 | 0.6146 ± 0.0037 | 0.6151 ± 0.0033 | 0.6154 ± 0.0020 | 0.6144 ± 0.0018 | |
+| 0.0033 | 0.6210 ± 0.0031 | | | | |
+| 0.006 | 1.41 ± 0.56 | | 1.00 ± 0.34 | 1.64 ± 0.40 | 1.50 ± 0.46 |
+
+Constant trust at 3e-3 matched AdamW at the same effective step, 2.97e-3 (difference −0.0001, p = 0.92). AdamW improved steadily as the learning rate decreased from 3.3e-3 to 2.4e-3, so the earlier comparisons were made at a slightly too high learning rate, a setting that favors any method that shrinks the step. Neither revised detector differed from AdamW at 3e-3 (Holm p = 1.0), and both were worse than AdamW at 2.4e-3 on every seed (+0.0061 and +0.0050, Holm p = 0.045). The centered trust moved by about ±5% around 1, so its null result indicates that the timing of the signal carried no useful information here. The spike guard clipped essentially no tensors at 3e-3 and about 0.5% at 6e-3; global clipping already removes tensor-level spikes. At 6e-3 every method destabilized, with final losses from 0.75 to 2.3 against 0.61 when tuned. No difference from AdamW was significant (Holm p = 0.91).
+
+The best AdamW learning rate, 2.4e-3, lies at the lower edge of the fine grid, so the true optimum may be lower. That would widen the gap rather than close it. Five seeds give limited power for null comparisons; the significant results all go against the revised detectors.
+
+## 8. Discussion and limitations
+
+The strict evaluation answers the question that motivated PsiLogic for the tested settings. The detector does not identify harmful steps. Its trust is nearly constant after warmup and unrelated to loss dynamics, so PsiLogic behaves like AdamW with a slightly smaller learning rate. Any apparent advantage over AdamW at a coarse-grid learning rate disappears against AdamW tuned on a finer grid. Redistributing the same average step over time, or guarding moments against gradient spikes, did not help. A per-tensor scalar multiplier of the Adam step is, to first order, a learning-rate change, and a tuned learning rate already provides it. This agrees with broader findings that many proposed optimizers do not beat a carefully tuned Adam [6].
+
+The saved-snapshot analysis in Sections 5 and 6 points the same way. The clearest engineering observation there is smaller relative full-run overhead in the later snapshot. This coexists with a 2.27-fold optimizer-step cost in the separate saved microbenchmark; the two measurements answer different questions. Quality is less consistent: the older NLP and ViT advantages are not both present later. Those snapshots lack exact training commits, resolved settings and backend traces, and they used validation data for learning-rate selection.
+
+The strict evaluation has its own limits. It uses one small recipe per task, a short fixed budget, a single GPU type, and learning rate as the only tuned hyperparameter. ViT was not confirmed beyond the three-seed pilot. Longer training, larger models, low precision and training with genuine instabilities were not tested. We cannot exclude a benefit in those regimes, but the tested mechanism gives no reason to expect one: in our runs the signal did not respond to instability, and at twice the tuned learning rate no variant helped.
+
+The detector measures relative norm changes and disagreement, not curvature, noise variance, or proof that a step is harmful. Its baseline sigmoid value allows damping under steady gradients, which is exactly the constant reduction observed in Section 7.4. Secondary decay is separate, and epsilon placement makes the zero-cancellation limit different from standard AdamW.
+
+## 9. Reproducing this revision
 
 PAPER.md is the source for generated LaTeX and PDF. Tables, figures, paired tests, and file hashes are derived from saved measurements:
 
@@ -378,9 +442,11 @@ python -m fairbench --data-root ./data --output-dir results/current_rerun
 
 This starts a current-default experiment, not a reconstruction of unspecified historical settings. The same optimizer name alone does not make an older table reproducible.
 
-## 9. Conclusion
+The strict evaluation in Section 7 is reproduced on one GPU per method with the scripts in scripts/pilot. run_shard.sh runs the pilot and confirmation shards, run_arms.sh runs the follow-up arms, and merge_shards.py and analyze_screen2.py recompute the statistics. Frozen plans and configurations are benchmark/configs/strict_nlp_confirm.* and strict_nlp_screen2.*. Per-run results and reports are in research/real_data.
 
-PsiLogic adds bounded tensor-wise damping around an Adam-style direction, with optional preprocessing, secondary decay, and Lion mode. The equations include details that change its mathematics. Later H100 measurements show 2.4-9.9% additional recorded run time relative to AdamW across three tasks, near-AdamW NLP and ResNet means, and worse ViT accuracy. The separate optimizer-only microbenchmark still costs 2.27× AdamW for fused PsiLogic. Older four-task outcomes remain separate. These findings justify controlled evaluation, not a universal quality claim or a claim that historical tables validate every detail of today's code.
+## 10. Conclusion
+
+PsiLogic adds bounded tensor-wise damping around an Adam-style direction, with optional preprocessing, secondary decay, and Lion mode. Under a strict protocol with a pre-registered ten-seed confirmation, the detector gave no benefit over AdamW or over the same optimizer with the detector disabled. Its trust was a near-constant 2% reduction unrelated to training dynamics. A constant trust, and AdamW at a lower learning rate, did at least as well. Two revised detectors also gave no benefit. Saved H100 snapshots show no consistent quality advantage and a 1.02–1.10× wall-time cost. We therefore do not recommend PsiLogic as a replacement for AdamW. We release the strict protocol, frozen plans, per-run results and analysis code as a reusable baseline for evaluating step-scaling optimizers against a finely tuned AdamW.
 
 ## References
 
@@ -392,7 +458,11 @@ PsiLogic adds bounded tensor-wise damping around an Adam-style direction, with o
 
 [4] X. Chen et al. Symbolic Discovery of Optimization Algorithms. NeurIPS, 2023. https://arxiv.org/abs/2302.06675.
 
-[5] A. Sultonov. PsiLogic software and FairBench artifacts. Supplementary software record: https://doi.org/10.5281/zenodo.18739857. Numerical sources for this local revision are the snapshots identified in Section 4.
+[5] A. Sultonov. PsiLogic software and FairBench artifacts. Supplementary software record: https://doi.org/10.5281/zenodo.18739857. Numerical sources for this revision are the snapshots identified in Section 4 and the strict runs in Section 7.
+
+[6] R. M. Schmidt, F. Schneider and P. Hennig. Descending through a Crowded Valley — Benchmarking Deep Learning Optimizers. ICML, 2021. https://arxiv.org/abs/2007.01547.
+
+[7] T. Huang et al. SPAM: Spike-Aware Adam with Momentum Reset for Stable LLM Training. ICLR, 2025.
 
 ## Appendix A. Later per-seed primary outcomes
 
@@ -441,15 +511,3 @@ Accuracy is a fraction; tests use seed values before rounding.
 | DIFFUSION / 1 | 0.01982 | 0.01982 | 0.02153 | 0.01967 |
 | DIFFUSION / 2 | 0.01993 | 0.01993 | 0.02202 | 0.02057 |
 <!-- END GENERATED: reference_seeds -->
-
-## Software follow-up (6 November 2026; no new real-data evidence)
-
-An opt-in strict NLP/ViT harness and isolated scalar trust controls are now
-available; see [the protocol](benchmark/STRICT_PROTOCOL.md). They separate
-tuning/test, record resolved configurations and sources, and support
-same-arithmetic cancellation=0, constant, delayed and component-only controls.
-The CPU mechanism pilot evaluates the production detector on explicitly
-synthetic objectives. These additions do not change any historical table,
-validate historical run provenance, or establish a new real-data advantage.
-A separate [agent task](research/prompts/GPT6_ASTRA_THEORY.md) defines future
-detector-theory work; no new theorem is asserted here.
