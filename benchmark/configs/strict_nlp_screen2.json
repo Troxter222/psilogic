@@ -1,0 +1,98 @@
+{
+  "strict": true,
+  "arenas": [
+    "nlp"
+  ],
+  "optimizers": [
+    "adamw",
+    "psilogic",
+    "psilogic_constant",
+    "psilogic_centered",
+    "psilogic_spikeguard"
+  ],
+  "synthetic": false,
+  "offline": true,
+  "weight_decay": 0.0,
+  "constant_trust": 0.99,
+  "detector_warmup": 500,
+  "sweep": {
+    "seeds": [
+      3,
+      4
+    ],
+    "explicit_grid": [
+      0.0001,
+      0.0003,
+      0.001,
+      0.003,
+      0.01
+    ],
+    "max_steps": 2000,
+    "max_epochs": 10,
+    "optimizer_grids": {
+      "lion": [
+        1e-05,
+        3e-05,
+        0.0001,
+        0.0003,
+        0.001
+      ]
+    }
+  },
+  "train": {
+    "seeds": [
+      200,
+      201,
+      202,
+      203,
+      204
+    ],
+    "max_steps": 2000,
+    "max_epochs": 10,
+    "eval_every": 500,
+    "warmup_steps": 500,
+    "grad_clip": 1.0
+  },
+  "hardware": {
+    "device": "cuda",
+    "amp": true,
+    "amp_dtype": "bfloat16",
+    "num_workers": 0,
+    "use_foreach": false
+  },
+  "logging": {
+    "output_dir": "results/strict_nlp_screen2",
+    "tensorboard": false,
+    "plots": true,
+    "log_every": 10
+  },
+  "arena_configs": {
+    "nlp": {
+      "name": "nlp",
+      "batch_size": 64,
+      "data_root": "benchmark/data",
+      "extra": {
+        "n_layer": 8,
+        "n_embd": 512,
+        "n_head": 8,
+        "block_size": 512,
+        "dropout": 0.1,
+        "steps_per_epoch": 2000,
+        "train_jsonl": "benchmark/data/tinystories/train.jsonl",
+        "validation_jsonl": "benchmark/data/tinystories/validation.jsonl",
+        "dataset_revision": "REPLACE_WITH_EXACT_DATASET_REVISION",
+        "split_seed": 1729
+      }
+    }
+  },
+  "evaluate_test": false,
+  "fixed_lrs": {
+    "nlp": {
+      "adamw": 0.003,
+      "psilogic": 0.003,
+      "psilogic_constant": 0.003,
+      "psilogic_centered": 0.003,
+      "psilogic_spikeguard": 0.003
+    }
+  }
+}
